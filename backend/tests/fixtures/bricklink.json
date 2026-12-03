@@ -1,0 +1,13 @@
+{
+  "_notice": "Synthetic Price Guide fixture, not a real valuation.",
+  "meta": {"code": 200},
+  "data": {
+    "item": {"no": "fixture-001", "type": "MINIFIG"},
+    "new_or_used": "U",
+    "currency_code": "PLN",
+    "avg_price": "15.0000",
+    "qty_avg_price": "12.3456",
+    "unit_quantity": 2,
+    "total_quantity": 4
+  }
+}

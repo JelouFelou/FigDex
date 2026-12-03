@@ -1,0 +1,9 @@
+{
+  "_notice": "Synthetic contract fixture. Not a real minifigure or verified catalogue mapping.",
+  "count": 2,
+  "next": "https://untrusted.example/do-not-fetch",
+  "results": [
+    {"set_num": "fig-900001", "name": "Synthetic Jay", "set_img_url": null},
+    {"set_num": "fig-900002", "name": "Synthetic Variant", "set_img_url": "https://cdn.rebrickable.com/media/test.png"}
+  ]
+}
