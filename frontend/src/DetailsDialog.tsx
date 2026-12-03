@@ -12,6 +12,7 @@ export function DetailsDialog({ card, t, onClose, onChanged, onDeleted }: {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
   useEffect(() => { ref.current?.showModal(); }, []);
   useEffect(() => { api<Batch[]>(`collection/${card.figure_id}/batches`).then(setBatches).catch(() => setError(t.error)); }, [card.figure_id, t.error]);
   async function save(event: FormEvent<HTMLFormElement>, batch: Batch) {
@@ -35,9 +36,25 @@ export function DetailsDialog({ card, t, onClose, onChanged, onDeleted }: {
       onDeleted(result.undo_id); onClose();
     } catch (e) { setError(e instanceof ApiError && e.status === 409 ? t.changed : t.saveError); }
   }
+  async function uploadPhoto(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const file = new FormData(form).get('photo');
+    if (!(file instanceof File) || file.size === 0 || photoBusy) return;
+    if (file.size > 10 * 1024 * 1024) { setError(t.photoInvalid); return; }
+    setPhotoBusy(true); setError('');
+    try {
+      const response = await fetch(`/api/v1/collection/${card.figure_id}/${card.origin}/photo`, {
+        method: 'PUT', headers: { 'X-FigDex-Request': '1', 'Content-Type': file.type || 'application/octet-stream' }, body: file,
+      });
+      if (!response.ok) throw new Error('upload_failed');
+      onChanged(); onClose();
+    } catch { setError(t.photoError); } finally { setPhotoBusy(false); }
+  }
   return <dialog ref={ref} onCancel={onClose} aria-label={`${t.details}: ${card.name}`}>
     <div className="dialog-heading"><div><span className="eyebrow">FIGDEX / {t.collection}</span><h2>{card.name}</h2></div><button className="icon-button" onClick={onClose} aria-label={t.close}><X size={20} /></button></div>
     <p className="hint">{t.details} · {card.theme || t.noTheme}</p>
+    <form className="photo-upload" onSubmit={event => void uploadPhoto(event)}><label>{t.ownPhoto}<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required /></label><button className="secondary" disabled={photoBusy}>{photoBusy ? t.saving : t.savePhoto}</button></form>
     {batches.map(batch => <div className="batch-panel" key={batch.id}>
       <div className="batch-heading"><strong>{t[batch.origin]} · ×{batch.quantity}</strong><span>{t[batch.condition]} · {batch.completeness ? t[batch.completeness] : t.unknown}</span></div>
       {batch.purchase_price_minor !== null && <p className="hint">{t.wishlistPurchasePrice}: {(batch.purchase_price_minor / 100).toFixed(2)} PLN</p>}

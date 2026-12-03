@@ -1,6 +1,6 @@
 # FigDex
 
-Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, interfejs PL/EN, bez logowania. Projekt jest na początku implementacji.
+Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, interfejs PL/EN, bez logowania. Projekt jest rozwijany etapami według lokalnej dokumentacji `Docs/`.
 
 ## Co już działa
 
@@ -10,14 +10,17 @@ Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, inter
 - Szczegóły partii: edycja całej partii albo pojedynczego egzemplarza (rozdzielenie), usuwanie po potwierdzeniu i cofnięcie przez 5 minut.
 - Ulubione dla pary wariant + pochodzenie: serce na kafelku i osobny widok. Usunięcie ostatniej partii usuwa oznaczenie, cofnięcie je przywraca.
 - Katalog Rebrickable: wyszukiwanie na żądanie po nazwie i figurkach zestawu z pełnym numerem; wymaga własnego klucza API.
-- Pole wyszukiwania katalogowego jest na pulpicie, nad statystykami; osobna zakładka Katalog pozostaje dostępna.
+- Globalna wyszukiwarka w nagłówku z zakresem Kolekcja/Katalog. Katalog jest odpytywany tylko po zatwierdzeniu zapytania.
+- Wyniki katalogu tworzą galerię zdjęć dostawcy z powiększeniem i porównaniem do trzech wariantów. Wybrany wariant można dodać do kolekcji lub wishlisty; pozostałe wyniki nie trafiają do bazy.
+- Własne zdjęcia JPEG/PNG/WebP dla posiadanych figurek z miniaturami WebP. Własne zdjęcie ma pierwszeństwo, a fotografia oryginału przy replice jest oznaczona jako referencyjna.
 - Wishlista: ręczne dodanie i edycja ilości, priorytetu, ceny docelowej za sztukę, preferowanego pochodzenia i notatki; usunięcie oraz częściowe lub pełne przeniesienie do kolekcji z ceną zakupu za sztukę i możliwością cofnięcia transferu przez 5 minut.
+- Moje zestawy: lokalny import pliku LEGO Builder JSON, CSV lub listy numerów, podgląd i poprawianie ilości przed zapisem, niedestrukcyjny ponowny import, edycja ilości i usuwanie zestawów. Nowe zestawy po zatwierdzeniu są kolejkowane do pobrania minifigurek i ich ilości z Rebrickable; wcześniej zapisane zestawy wymagają kliknięcia „Pobierz figurki ze wszystkich zestawów”. Niejednoznaczny wariant zestawu wymaga wyboru. Katalogowe figurki nie są automatycznie dodawane do kolekcji.
 - Lokalna wyszukiwarka po nazwie, paginacja i wirtualizacja wierszy galerii.
 - Trwałe dane SQLite, migracja Alembic, zapamiętywanie języka.
 - Idempotentny zapis i podstawowa ochrona lokalnego API przed żądaniami z obcych stron.
-- Snapshot i odtwarzanie obecnej bazy przez CLI.
+- Snapshot SQLite oraz pełny backup bazy i własnych zdjęć z manifestem i kontrolą sum.
 
-Nie ma jeszcze zdjęć, kompletowania ani wycen rynkowych w aplikacji. Cofnięcie transferu jest odrzucane, gdy powiązana partia lub wpis wishlisty zostały później zmienione. Ceny wpisywane ręcznie są w PLN; brak ceny pozostaje pusty, a zero oznacza bezpłatny zakup. Katalog bez klucza pokazuje instrukcję konfiguracji. Fixture dostawców służą wyłącznie testom i nie są ładowane do kolekcji. Wyszukiwanie lokalne jest na razie prostym dopasowaniem nazwy; FTS, polska normalizacja i ranking należą do kolejnych etapów.
+FigDex ma być wizualną biblioteką. Użytkownik identyfikuje fizyczną figurkę sam, porównując ją ze zdjęciami katalogowymi. Nie ma automatycznego rozpoznawania zdjęć. Zdjęcia Rebrickable są wyświetlane bez trwałego kopiowania; warunki przechowywania i przetwarzania obrazów wymagają dalszej weryfikacji. Kompletowanie, pełne wyszukiwanie po aliasach, sezonach i zestawach oraz wyceny rynkowe nie są jeszcze gotowe. Wyszukiwanie lokalne jest na razie prostym dopasowaniem nazwy.
 
 ## Uruchomienie lokalne bez Dockera
 
@@ -43,11 +46,11 @@ Otwórz http://127.0.0.1:5173. Backend nasłuchuje na `127.0.0.1:8000`; frontend
 
 W tym workspace środowiska są już zainstalowane. Możesz pominąć `uv sync` i `npm ci`. Lokalny interpreter pomocniczy znajduje się w ignorowanym `.tools/python/`.
 
-Backend developerski stosuje migracje przed uruchomieniem. Bezpośrednie `uvicorn app.main:app` wymaga wcześniejszego `python -m app.main`. Domyślna baza to `data/collection.sqlite` w katalogu projektu, gdy backend uruchamiany jest z `backend/`. Zmienna `FIGDEX_DATA_DIR` pozwala wskazać inny katalog. Dane, backupy, sekrety i dokumentacja `Docs/` są ignorowane przez Git.
+Backend developerski stosuje migracje przed uruchomieniem. Bezpośrednie `uvicorn app.main:app` wymaga wcześniejszego `python -m app.main`. Domyślna baza to `data/collection.sqlite` w katalogu projektu, gdy backend uruchamiany jest z `backend/`. Zmienna `FIGDEX_DATA_DIR` pozwala wskazać inny katalog. Dane, backupy, sekrety i dokumentacja `Docs/` są celowo ignorowane przez Git.
 
 ## Docker Compose
 
-Gdy uzyskasz własny klucz Rebrickable, wpisz go w lokalnym, ignorowanym przez Git pliku `.env` jako `FIGDEX_REBRICKABLE_API_KEY=...` (przykład w `.env.example`; plik `.env` jest już przygotowany z pustą wartością). Uruchom ponownie kontenery przez `docker compose up -d --build`. Klucz trafia tylko do backendu; ustawienia pokazują, czy jest skonfigurowany, bez ujawniania jego wartości. Bez klucza lokalna kolekcja działa normalnie. Wyszukiwanie wywołuje API dopiero po kliknięciu przycisku; nie pobiera masowo katalogu ani zdjęć. W katalogu można wyszukać nazwę figurki lub pełny numer zestawu, np. `70614-1`. Wyniki nie zapisują się automatycznie w kolekcji. Dostęp live nie był testowany na koncie użytkownika.
+Własny klucz Rebrickable wpisz w lokalnym, ignorowanym przez Git `.env` jako `FIGDEX_REBRICKABLE_API_KEY=...` (szablon `.env.example`) i uruchom ponownie kontenery przez `docker compose up -d --build`. Klucz trafia tylko do backendu. Jedno świadome live wyszukiwanie `Jay` po skonfigurowaniu klucza zwróciło 90 wyników i stronę 48; nie weryfikuje to innych trybów, praw do zdjęć ani retencji. Lokalna kolekcja działa bez klucza. Katalog wywołuje API po kliknięciu, nie pobiera masowo danych ani zdjęć. Wyniki nie zapisują się automatycznie w kolekcji.
 
 ```powershell
 docker compose up -d --build
@@ -87,7 +90,14 @@ Z `backend/`, dla uruchomienia lokalnego:
 .\.venv\Scripts\python.exe -m app.backup create ../backups/collection-01.sqlite
 ```
 
-Snapshot korzysta z SQLite Online Backup API, uwzględnia WAL i sprawdza integralność oraz wersję schematu. Nie nadpisuje istniejącego pliku. Jest kopią obecnej bazy; gdy pojawią się zdjęcia, trzeba rozszerzyć format kopii o media i manifest.
+Snapshot korzysta z SQLite Online Backup API, uwzględnia WAL i sprawdza integralność oraz wersję schematu. Jest kopią samej bazy. Do zabezpieczenia zdjęć własnych użyj pełnego archiwum:
+
+```powershell
+docker compose exec -T backend python -m app.backup bundle /data/figdex-complete.figback
+docker compose cp backend:/data/figdex-complete.figback ./backups/figdex-complete.figback
+```
+
+Każda ścieżka archiwum musi być nowa. Pełne archiwum zawiera bazę, ustawienia i własne zdjęcia; pomija `.env` i cache. Odtwarzanie do pustego katalogu po zatrzymaniu backendu: `python -m app.backup restore-bundle ARCHIWUM --confirm-stopped`. Najpierw wykonaj kopię bieżących danych. CLI weryfikuje sumy i integralność bazy, ale nie zatrzymuje backendu samodzielnie.
 
 Odtwarzanie: zatrzymaj backend, zachowaj dotychczasowy katalog danych w bezpiecznym miejscu, ustaw **nowy, pusty** katalog docelowy i wykonaj:
 
@@ -96,10 +106,10 @@ $env:FIGDEX_DATA_DIR = '../data-restored'
 .\.venv\Scripts\python.exe -m app.backup restore ../backups/collection-01.sqlite --confirm-stopped
 ```
 
-Uruchom backend z tym samym `FIGDEX_DATA_DIR`. Odtwarzanie odmawia nadpisania istniejącej bazy. CLI nie wykrywa samodzielnie działającego backendu; zatrzymanie procesu jest warunkiem operacji. Backup kontenerowego volume nie ma jeszcze gotowej procedury eksportu w tym etapie.
+Uruchom backend z tym samym `FIGDEX_DATA_DIR`. Odtwarzanie odmawia nadpisania istniejącej bazy. CLI nie wykrywa samodzielnie działającego backendu; zatrzymanie procesu jest warunkiem operacji.
 
 ## Dokumentacja i dalsza praca
 
-Lokalna dokumentacja projektowa jest w ignorowanym `Docs/`. Przed kolejnym etapem przeczytaj `Docs/AGENTS.md`, `Docs/DECISIONS.md` i odpowiednie wymagania; śledź kolejność w `Docs/12_ROADMAP.md`. Bieżące ustalenia integracyjne zapisano w `Docs/16_INTEGRATION_SPIKE.md`.
+Lokalna dokumentacja projektowa jest w celowo ignorowanym katalogu `Docs/`. Przed kolejnym etapem przeczytaj `AGENTS.md`, `Docs/AGENTS.md`, `Docs/DECISIONS.md` i odpowiednie wymagania; śledź aktualną kolejność na początku `Docs/12_ROADMAP.md`. Bieżące ustalenia integracyjne zapisano w `Docs/16_INTEGRATION_SPIKE.md`.
 
-Następny etap: własne zdjęcia oraz dalsza weryfikacja dostawców. Pełny zakres produktu pozostaje w dokumentacji; ten etap nie zamyka MVP.
+Następny etap: szerszy indeks katalogowy, filtry, kompletowanie i weryfikacja warunków zdjęć. Pełny zakres produktu pozostaje w dokumentacji.

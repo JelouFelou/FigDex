@@ -6,27 +6,35 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings
 from app.database import make_engine
+from app.media import MAX_UPLOAD_BYTES, media_path, persist_image, prepare_image
 from app.models import (
     CollectionItem,
     Favorite,
     Figure,
+    FigurePhoto,
+    FigureSource,
     Mutation,
+    OwnedSet,
     Preference,
+    SetFigure,
+    SetImportSession,
     UndoAction,
+    UserMedia,
     WishlistItem,
 )
 from app.providers.contracts import CatalogPage, ProviderError
@@ -34,6 +42,8 @@ from app.providers.rebrickable import RebrickableProvider
 from app.schemas import (
     AddItem,
     Batch,
+    CatalogCollectionAdd,
+    CatalogWishlistAdd,
     CollectionCard,
     CollectionPage,
     DeleteBatch,
@@ -41,15 +51,21 @@ from app.schemas import (
     ItemCreated,
     Origin,
     Preferences,
+    SetImportCommit,
+    SetImportPreview,
+    SetUpdate,
+    SetVariantSelection,
     Statistics,
     TransferResult,
     TransferUndone,
     UpdateBatch,
+    UserPhotoResult,
     WishlistCreate,
     WishlistEntry,
     WishlistTransfer,
     WishlistUpdate,
 )
+from app.set_import import duplicate_numbers, parse_sets
 
 
 def create_app(
@@ -65,9 +81,20 @@ def create_app(
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         # Migration is explicit: startup must fail if the database is not ready.
         with engine.connect() as connection:
-            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0005":
+            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0009":
                 raise RuntimeError("Run alembic upgrade head before starting FigDex")
-        yield
+        sync_task = None
+        if settings.rebrickable_api_key.get_secret_value() or provider is not None:
+            sync_task = asyncio.create_task(sync_sets_worker())
+        try:
+            yield
+        finally:
+            if sync_task:
+                sync_task.cancel()
+                try:
+                    await sync_task
+                except asyncio.CancelledError:
+                    pass
         engine.dispose()
 
     app = FastAPI(title="FigDex", version="0.1.0", lifespan=lifespan)
@@ -112,6 +139,277 @@ def create_app(
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return {"status": "ok", "app": "FigDex", "version": "0.1.0"}
+
+    def set_view(item: OwnedSet) -> dict:
+        return {
+            "id": item.id, "number": item.number, "canonical_number": item.canonical_number,
+            "name": item.name, "quantity": item.quantity,
+            "catalog_status": item.catalog_status, "version": item.version,
+            "variant_candidates": (
+                json.loads(item.variant_candidates) if item.variant_candidates else []
+            ),
+            "sync_error": item.sync_error, "sync_page": item.sync_page,
+            "sync_queued": item.sync_after is not None,
+        }
+
+    @app.post("/api/v1/sets/import/preview")
+    def preview_set_import(payload: SetImportPreview):
+        try:
+            rows = parse_sets(payload.kind, payload.content)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        duplicates = duplicate_numbers(rows)
+        numbers = {row.number for row in rows if row.issue is None}
+        with Session(engine) as session:
+            existing = {
+                item.number: item for item in session.scalars(
+                    select(OwnedSet).where(OwnedSet.number.in_(numbers))
+                )
+            }
+            absent_statement = select(OwnedSet).where(OwnedSet.number.not_in(numbers))
+            absent_count = session.scalar(
+                select(func.count()).select_from(absent_statement.subquery())
+            ) or 0
+            absent = session.scalars(absent_statement.order_by(OwnedSet.number).limit(100)).all()
+        result = []
+        for index, row in enumerate(rows):
+            status = row.issue or (
+                "duplicate" if row.number in duplicates else
+                "existing" if row.number in existing else "new"
+            )
+            result.append({
+                "index": index, "number": row.number, "name": row.name,
+                "quantity": row.quantity, "status": status,
+                "existing": set_view(existing[row.number]) if row.number in existing else None,
+            })
+        return {
+            "rows": result, "total": len(rows),
+            "counts": {status: sum(row["status"] == status for row in result)
+                       for status in {row["status"] for row in result}},
+            "absent_count": absent_count,
+            "absent": [set_view(item) for item in absent],
+        }
+
+    @app.post("/api/v1/sets/import/commit")
+    def commit_set_import(
+        payload: SetImportCommit,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    ):
+        try:
+            UUID(idempotency_key)
+        except ValueError as exc:
+            raise HTTPException(422, "idempotency_key_invalid") from exc
+        numbers = [item.number for item in payload.entries]
+        if len(set(numbers)) != len(numbers):
+            raise HTTPException(422, "duplicate_set_number")
+        digest = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        with Session(engine) as session, session.begin():
+            previous = session.get(SetImportSession, idempotency_key)
+            if previous:
+                if previous.payload_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                return {"added": previous.added, "updated": previous.updated, "kept": previous.kept}
+            existing = {
+                item.number: item for item in session.scalars(
+                    select(OwnedSet).where(OwnedSet.number.in_(numbers))
+                )
+            }
+            counts = {"added": 0, "updated": 0, "kept": 0}
+            for entry in payload.entries:
+                current = existing.get(entry.number)
+                if entry.action == "add":
+                    if current:
+                        raise HTTPException(409, "set_already_owned")
+                    session.add(OwnedSet(
+                        number=entry.number, name=entry.name, quantity=entry.quantity,
+                        catalog_status="pending" if "-" in entry.number else "unresolved",
+                        sync_after=datetime.now(UTC).isoformat(),
+                    ))
+                    counts["added"] += 1
+                elif entry.action == "keep":
+                    if not current:
+                        raise HTTPException(409, "set_not_owned")
+                    counts["kept"] += 1
+                else:
+                    if not current:
+                        raise HTTPException(409, "set_not_owned")
+                    current.quantity = entry.quantity
+                    current.name = entry.name
+                    current.version += 1
+                    current.updated_at = datetime.now(UTC).isoformat()
+                    counts["updated"] += 1
+            session.add(SetImportSession(
+                id=idempotency_key, source_kind=payload.kind, payload_hash=digest, **counts
+            ))
+        return counts
+
+    @app.get("/api/v1/sets")
+    def owned_sets(
+        q: str = "", page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100)
+    ):
+        with Session(engine) as session:
+            statement = select(OwnedSet)
+            if q.strip():
+                pattern = f"%{q.strip()[:100]}%"
+                statement = statement.where(
+                    (OwnedSet.number.ilike(pattern)) | (OwnedSet.name.ilike(pattern))
+                )
+            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            items = session.scalars(statement.order_by(OwnedSet.number).offset(
+                (page - 1) * page_size
+            ).limit(page_size)).all()
+            return {"items": [set_view(item) for item in items], "total": total,
+                    "page": page, "page_size": page_size}
+
+    @app.get("/api/v1/sets/sync/status")
+    def sets_sync_status():
+        with Session(engine) as session:
+            rows = session.execute(
+                select(OwnedSet.catalog_status, func.count()).group_by(OwnedSet.catalog_status)
+            ).all()
+            counts = {status: count for status, count in rows}
+            queued = session.scalar(select(func.count()).select_from(OwnedSet).where(
+                OwnedSet.sync_after.is_not(None)
+            )) or 0
+            return {"total": sum(counts.values()), "counts": counts, "queued": queued}
+
+    @app.post("/api/v1/sets/sync/start")
+    def start_set_sync():
+        if provider is None and not settings.rebrickable_api_key.get_secret_value():
+            raise HTTPException(503, "catalog_key_missing")
+        queued = 0
+        needs_choice = 0
+        with Session(engine) as session, session.begin():
+            items = session.scalars(select(OwnedSet).where(
+                OwnedSet.catalog_status.not_in(("ready", "no_minifigs"))
+            )).all()
+            now = datetime.now(UTC).isoformat()
+            for item in items:
+                if item.variant_candidates:
+                    needs_choice += 1
+                    continue
+                if item.sync_after is None:
+                    item.sync_after = now
+                    item.sync_attempts = 0
+                    if item.catalog_status == "failed":
+                        item.catalog_status = (
+                            "pending" if item.canonical_number or "-" in item.number
+                            else "unresolved"
+                        )
+                    queued += 1
+        return {"queued": queued, "needs_choice": needs_choice}
+
+    @app.get("/api/v1/sets/{set_id}/figures")
+    def owned_set_figures(set_id: str, page: int = Query(1, ge=1)):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            total = session.scalar(select(func.count()).select_from(SetFigure).where(
+                SetFigure.owned_set_id == set_id
+            )) or 0
+            figures = session.scalars(select(SetFigure).where(
+                SetFigure.owned_set_id == set_id
+            ).order_by(SetFigure.external_id).offset((page - 1) * 48).limit(48)).all()
+            ids = [row.external_id for row in figures]
+            sources = dict(session.execute(select(
+                FigureSource.external_id, FigureSource.figure_id
+            ).where(FigureSource.provider == "rebrickable",
+                    FigureSource.external_id.in_(ids))).all())
+            figure_ids = list(sources.values())
+            owned_counts: dict[str, dict[str, int]] = {}
+            if figure_ids:
+                for figure_id, origin, quantity in session.execute(select(
+                    CollectionItem.figure_id, CollectionItem.origin,
+                    func.sum(CollectionItem.quantity)
+                ).where(CollectionItem.figure_id.in_(figure_ids)).group_by(
+                    CollectionItem.figure_id, CollectionItem.origin
+                )):
+                    owned_counts.setdefault(figure_id, {})[origin] = quantity
+            wishlist_ids = set(session.scalars(select(WishlistItem.figure_id).where(
+                WishlistItem.figure_id.in_(figure_ids)
+            )).all()) if figure_ids else set()
+            return {
+                "set": set_view(owned), "total": total, "page": page,
+                "items": [{
+                    "external_id": row.external_id, "name": row.name,
+                    "image_url": row.image_url, "per_set": row.quantity,
+                    "expected": row.quantity * owned.quantity,
+                    "owned_lego": owned_counts.get(
+                        sources.get(row.external_id, ""), {}
+                    ).get("lego", 0),
+                    "owned_replica": owned_counts.get(
+                        sources.get(row.external_id, ""), {}
+                    ).get("replica", 0),
+                    "wishlist": sources.get(row.external_id) in wishlist_ids,
+                    "verification": "unknown",
+                } for row in figures],
+            }
+
+    @app.post("/api/v1/sets/{set_id}/variant")
+    def select_set_variant(set_id: str, payload: SetVariantSelection):
+        with Session(engine) as session, session.begin():
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if owned.version != payload.version:
+                raise HTTPException(409, "version_conflict")
+            candidates = json.loads(owned.variant_candidates) if owned.variant_candidates else []
+            if payload.canonical_number not in candidates:
+                raise HTTPException(422, "variant_not_in_candidates")
+            owned.canonical_number = payload.canonical_number
+            owned.variant_candidates = None
+            owned.catalog_status = "pending"
+            owned.sync_error = None
+            owned.sync_after = datetime.now(UTC).isoformat()
+            owned.sync_page = 1
+            owned.sync_attempts = 0
+            owned.version += 1
+            session.flush()
+            return set_view(owned)
+
+    @app.post("/api/v1/sets/{set_id}/retry")
+    def retry_set_sync(set_id: str):
+        with Session(engine) as session, session.begin():
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if owned.catalog_status not in {"failed", "unresolved"}:
+                raise HTTPException(409, "set_not_retryable")
+            owned.catalog_status = (
+                "pending" if owned.canonical_number or "-" in owned.number else "unresolved"
+            )
+            owned.variant_candidates = None
+            owned.sync_error = None
+            owned.sync_after = datetime.now(UTC).isoformat()
+            owned.sync_attempts = 0
+            return set_view(owned)
+
+    @app.patch("/api/v1/sets/{set_id}")
+    def update_owned_set(set_id: str, payload: SetUpdate):
+        with Session(engine) as session, session.begin():
+            item = session.get(OwnedSet, set_id)
+            if not item:
+                raise HTTPException(404, "set_not_found")
+            if item.version != payload.version:
+                raise HTTPException(409, "version_conflict")
+            item.name = payload.name
+            item.quantity = payload.quantity
+            item.version += 1
+            item.updated_at = datetime.now(UTC).isoformat()
+            session.flush()
+            return set_view(item)
+
+    @app.delete("/api/v1/sets/{set_id}")
+    def delete_owned_set(set_id: str, version: int = Query(ge=1)):
+        with Session(engine) as session, session.begin():
+            item = session.get(OwnedSet, set_id)
+            if not item:
+                raise HTTPException(404, "set_not_found")
+            if item.version != version:
+                raise HTTPException(409, "version_conflict")
+            session.delete(item)
+            return {"deleted": True}
 
     @app.get("/api/v1/integrations")
     def integrations():
@@ -159,15 +457,298 @@ def create_app(
                 else None,
             ) from exc
 
+    async def sync_one_set(set_id: str):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                return
+            number = owned.number
+            canonical = owned.canonical_number
+            page_number = owned.sync_page
+        if not canonical and "-" not in number:
+            matches: set[str] = set()
+            for page_number_search in range(1, 11):
+                candidates, has_next = await catalog_request(
+                    lambda live, p=page_number_search: live.find_set_variants(number, p)
+                )
+                matches.update(candidates)
+                if not has_next:
+                    break
+            else:
+                raise HTTPException(502, "set_match_incomplete")
+            with Session(engine) as session, session.begin():
+                owned = session.get(OwnedSet, set_id)
+                if not owned or owned.canonical_number:
+                    return
+                if len(matches) == 1:
+                    owned.canonical_number = next(iter(matches))
+                    owned.variant_candidates = None
+                    owned.catalog_status = "pending"
+                elif len(matches) > 1:
+                    owned.variant_candidates = json.dumps(sorted(matches))
+                    owned.catalog_status = "unresolved"
+                    owned.sync_error = "multiple_set_variants"
+                    owned.sync_after = None
+                    return
+                else:
+                    owned.catalog_status = "failed"
+                    owned.sync_error = "set_not_found"
+                    owned.sync_after = None
+                    return
+                canonical = owned.canonical_number
+        else:
+            canonical = canonical or number
+            if canonical != owned.canonical_number:
+                with Session(engine) as session, session.begin():
+                    current = session.get(OwnedSet, set_id)
+                    if current:
+                        current.canonical_number = canonical
+        result = await catalog_request(
+            lambda live: live.get_set_figures(canonical, page_number)
+        )
+        if result.total > 0 and not result.items:
+            raise HTTPException(502, "incomplete_set_figures")
+        with Session(engine) as session, session.begin():
+            owned = session.get(OwnedSet, set_id)
+            if not owned or owned.canonical_number != canonical:
+                return
+            for figure in result.items:
+                session.merge(SetFigure(
+                    owned_set_id=set_id, external_id=figure.external_id,
+                    name=figure.name[:200], image_url=figure.image_url,
+                    quantity=figure.quantity,
+                ))
+            owned.sync_page = result.next_page or page_number
+            owned.sync_attempts = 0
+            owned.sync_error = None
+            owned.sync_after = (
+                datetime.now(UTC).isoformat() if result.next_page else None
+            )
+            if result.next_page:
+                owned.catalog_status = "pending"
+            else:
+                owned.catalog_status = "ready" if result.total else "no_minifigs"
+                owned.catalog_synced_at = datetime.now(UTC).isoformat()
+
+    async def sync_sets_worker():
+        while True:
+            now = datetime.now(UTC).isoformat()
+            with Session(engine) as session:
+                target = session.scalar(
+                    select(OwnedSet).where(
+                        ((OwnedSet.catalog_status == "pending")
+                         & (OwnedSet.sync_after.is_not(None))
+                         & (OwnedSet.sync_after <= now))
+                        | ((OwnedSet.catalog_status == "unresolved")
+                           & (OwnedSet.variant_candidates.is_(None))
+                           & (OwnedSet.sync_after.is_not(None))
+                           & (OwnedSet.sync_after <= now))
+                        | ((OwnedSet.catalog_status == "failed")
+                           & (OwnedSet.sync_after.is_not(None))
+                           & (OwnedSet.sync_after <= now))
+                    ).order_by(OwnedSet.updated_at, OwnedSet.id).limit(1)
+                )
+                target_id = target.id if target else None
+            if not target_id:
+                await asyncio.sleep(3)
+                continue
+            try:
+                await sync_one_set(target_id)
+            except HTTPException as exc:
+                retry_header = exc.headers.get("Retry-After") if exc.headers else None
+                retry_seconds = 30
+                if retry_header and retry_header.isdigit():
+                    retry_seconds = min(3600, max(2, int(retry_header)))
+                with Session(engine) as session, session.begin():
+                    target = session.get(OwnedSet, target_id)
+                    if target:
+                        target.sync_attempts += 1
+                        target.catalog_status = "failed"
+                        target.sync_error = str(exc.detail)[:60]
+                        if target.sync_attempts < 5 and exc.status_code != 404:
+                            delay = max(retry_seconds, 2 ** target.sync_attempts)
+                            target.sync_after = (
+                                datetime.now(UTC) + timedelta(seconds=delay)
+                            ).isoformat()
+                        else:
+                            target.sync_after = None
+            except Exception:
+                # Keep the worker alive, without logging private set numbers or secrets.
+                with Session(engine) as session, session.begin():
+                    target = session.get(OwnedSet, target_id)
+                    if target:
+                        target.catalog_status = "failed"
+                        target.sync_error = "sync_unexpected_error"
+                        target.sync_attempts += 1
+                        target.sync_after = (
+                            datetime.now(UTC) + timedelta(seconds=60)
+                        ).isoformat() if target.sync_attempts < 5 else None
+            await asyncio.sleep(0.1)
+
     @app.get("/api/v1/catalog/search", response_model=CatalogPage)
     async def catalog_search(
         q: str = Query(min_length=2, max_length=100), page: int = Query(default=1, ge=1, le=100)
     ):
         return await catalog_request(lambda live: live.search(q.strip(), page))
 
+    @app.get("/api/v1/catalog/figures/{external_id}", response_model=CatalogPage)
+    async def catalog_figure(external_id: str):
+        figure = await catalog_request(lambda live: live.get_figure(external_id))
+        return CatalogPage(items=[figure], total=1)
+
     @app.get("/api/v1/catalog/sets/{set_number}/figures", response_model=CatalogPage)
     async def catalog_set_figures(set_number: str, page: int = Query(default=1, ge=1, le=100)):
         return await catalog_request(lambda live: live.get_set_figures(set_number, page))
+
+    @app.get("/api/v1/catalog/status")
+    def catalog_status(ids: str = Query(max_length=1000)):
+        external_ids = list(dict.fromkeys(ids.split(",")))
+        if not 1 <= len(external_ids) <= 48 or any(
+            not value.startswith("fig-") or not value[4:].isdigit() or len(value) > 40
+            for value in external_ids
+        ):
+            raise HTTPException(422, "invalid_figure_ids")
+        figure_ids = {
+            external_id: str(uuid5(NAMESPACE_URL, f"figdex:rebrickable:{external_id}"))
+            for external_id in external_ids
+        }
+        with Session(engine) as session:
+            owned = dict(session.execute(
+                select(CollectionItem.figure_id, func.sum(CollectionItem.quantity))
+                .where(CollectionItem.figure_id.in_(figure_ids.values()))
+                .group_by(CollectionItem.figure_id)
+            ).all())
+            wished = set(session.scalars(
+                select(WishlistItem.figure_id)
+                .where(WishlistItem.figure_id.in_(figure_ids.values()))
+            ))
+        return {
+            external_id: {"quantity": owned.get(figure_id, 0), "wishlist": figure_id in wished}
+            for external_id, figure_id in figure_ids.items()
+        }
+
+    @app.post(
+        "/api/v1/catalog/figures/{external_id}/collection",
+        response_model=ItemCreated,
+        status_code=201,
+    )
+    async def add_catalog_figure(
+        external_id: str,
+        payload: CatalogCollectionAdd,
+        idempotency_key: Annotated[UUID, Header()],
+    ):
+        if not external_id.startswith("fig-") or not external_id[4:].isdigit():
+            raise HTTPException(422, "invalid_figure_id")
+        digest = hashlib.sha256(
+            f"catalog:collection:{external_id}:{payload.model_dump_json()}".encode()
+        ).hexdigest()
+        with Session(engine) as session:
+            previous = session.get(Mutation, str(idempotency_key))
+            if previous:
+                if previous.request_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                return ItemCreated.model_validate_json(previous.response_json)
+        catalog_figure = await catalog_request(lambda live: live.get_figure(external_id))
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            previous = session.get(Mutation, str(idempotency_key))
+            if previous:
+                if previous.request_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                return ItemCreated.model_validate_json(previous.response_json)
+            figure = session.get(Figure, catalog_figure.stable_source_id)
+            if figure is None:
+                figure = Figure(id=catalog_figure.stable_source_id, name=catalog_figure.name)
+                session.add(figure)
+            source = session.get(FigureSource, figure.id)
+            if source is None:
+                session.add(FigureSource(
+                    figure_id=figure.id, provider="rebrickable",
+                    external_id=external_id, image_url=catalog_figure.image_url,
+                ))
+            elif catalog_figure.image_url:
+                source.image_url = catalog_figure.image_url
+            item = CollectionItem(
+                figure_id=figure.id,
+                origin=payload.origin,
+                condition=payload.condition,
+                completeness=payload.completeness,
+                quantity=payload.quantity,
+                notes=payload.notes,
+            )
+            session.add(item)
+            session.flush()
+            result = ItemCreated(item_id=item.id, figure_id=figure.id)
+            session.add(Mutation(
+                key=str(idempotency_key), request_hash=digest,
+                response_json=result.model_dump_json(),
+            ))
+            session.commit()
+            return result
+
+    @app.post(
+        "/api/v1/catalog/figures/{external_id}/wishlist",
+        response_model=WishlistEntry,
+        status_code=201,
+    )
+    async def wish_catalog_figure(
+        external_id: str,
+        payload: CatalogWishlistAdd,
+        idempotency_key: Annotated[UUID, Header()],
+    ):
+        if not external_id.startswith("fig-") or not external_id[4:].isdigit():
+            raise HTTPException(422, "invalid_figure_id")
+        digest = hashlib.sha256(
+            f"catalog:wishlist:{external_id}:{payload.model_dump_json()}".encode()
+        ).hexdigest()
+        with Session(engine) as session:
+            previous = session.get(Mutation, str(idempotency_key))
+            if previous:
+                if previous.request_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                return WishlistEntry.model_validate_json(previous.response_json)
+        catalog_figure = await catalog_request(lambda live: live.get_figure(external_id))
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            previous = session.get(Mutation, str(idempotency_key))
+            if previous:
+                if previous.request_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                return WishlistEntry.model_validate_json(previous.response_json)
+            figure = session.get(Figure, catalog_figure.stable_source_id)
+            if figure is None:
+                figure = Figure(id=catalog_figure.stable_source_id, name=catalog_figure.name)
+                session.add(figure)
+            source = session.get(FigureSource, figure.id)
+            if source is None:
+                session.add(FigureSource(
+                    figure_id=figure.id, provider="rebrickable",
+                    external_id=external_id, image_url=catalog_figure.image_url,
+                ))
+            elif catalog_figure.image_url:
+                source.image_url = catalog_figure.image_url
+            entry = WishlistItem(
+                figure_id=figure.id,
+                desired_origin=payload.desired_origin,
+                quantity_remaining=payload.quantity_remaining,
+                priority=payload.priority,
+                notes=payload.notes,
+            )
+            session.add(entry)
+            session.flush()
+            result = WishlistEntry(
+                id=entry.id, figure_id=figure.id, name=figure.name,
+                desired_origin=entry.desired_origin,
+                quantity_remaining=entry.quantity_remaining,
+                priority=entry.priority, target_price_minor=None, notes=entry.notes,
+                version=entry.version,
+            )
+            session.add(Mutation(
+                key=str(idempotency_key), request_hash=digest,
+                response_json=result.model_dump_json(),
+            ))
+            session.commit()
+            return result
 
     @app.get("/api/v1/settings", response_model=Preferences)
     def preferences():
@@ -210,15 +791,25 @@ def create_app(
                 Figure.name,
                 Figure.theme,
                 CollectionItem.origin,
+                FigurePhoto.media_id.label("media_id"),
+                FigureSource.image_url.label("catalog_image_url"),
                 func.sum(CollectionItem.quantity).label("quantity"),
                 (func.count(Favorite.figure_id) > 0).label("favorite"),
             )
             .join(CollectionItem, CollectionItem.figure_id == Figure.id)
+            .outerjoin(FigureSource, FigureSource.figure_id == Figure.id)
+            .outerjoin(
+                FigurePhoto,
+                (FigurePhoto.figure_id == Figure.id)
+                & (FigurePhoto.origin == CollectionItem.origin),
+            )
             .outerjoin(
                 Favorite,
                 (Favorite.figure_id == Figure.id) & (Favorite.origin == CollectionItem.origin),
             )
-            .group_by(Figure.id, CollectionItem.origin)
+            .group_by(
+                Figure.id, CollectionItem.origin, FigurePhoto.media_id, FigureSource.image_url
+            )
         )
         if favorites_only:
             grouped = grouped.where(Favorite.figure_id.is_not(None))
@@ -233,7 +824,24 @@ def create_app(
                 .limit(page_size)
             ).mappings()
             return CollectionPage(
-                items=[CollectionCard(**row) for row in rows],
+                items=[
+                    CollectionCard(
+                        **{
+                            key: value for key, value in row.items()
+                            if key not in {"media_id", "catalog_image_url"}
+                        },
+                        image_url=(
+                            f"/api/v1/media/{row['media_id']}/256"
+                            if row["media_id"] else row["catalog_image_url"]
+                        ),
+                        image_is_reference=(
+                            row["media_id"] is None
+                            and row["catalog_image_url"] is not None
+                            and row["origin"] != "lego"
+                        ),
+                    )
+                    for row in rows
+                ],
                 total=total,
                 page=page,
                 page_size=page_size,
@@ -279,6 +887,92 @@ def create_app(
             )
             session.commit()
             return result
+
+    @app.put(
+        "/api/v1/collection/{figure_id}/{origin}/photo",
+        response_model=UserPhotoResult,
+    )
+    async def upload_user_photo(figure_id: UUID, origin: Origin, request: Request):
+        if request.headers.get("content-type", "").split(";")[0] not in {
+            "image/jpeg", "image/png", "image/webp", "application/octet-stream"
+        }:
+            raise HTTPException(415, "image_format_invalid")
+        with Session(engine) as session:
+            owned = session.scalar(
+                select(func.count()).select_from(CollectionItem).where(
+                    CollectionItem.figure_id == str(figure_id), CollectionItem.origin == origin
+                )
+            )
+            if not owned:
+                raise HTTPException(404, "collection_group_not_found")
+        chunks = []
+        length = 0
+        async for chunk in request.stream():
+            length += len(chunk)
+            if length > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "image_size_invalid")
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        try:
+            prepared = await run_in_threadpool(prepare_image, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await run_in_threadpool(persist_image, settings.data_dir, prepared, data)
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            owned = session.scalar(
+                select(func.count()).select_from(CollectionItem).where(
+                    CollectionItem.figure_id == str(figure_id), CollectionItem.origin == origin
+                )
+            )
+            if not owned:
+                raise HTTPException(409, "collection_group_changed")
+            media = session.scalar(
+                select(UserMedia).where(UserMedia.content_hash == prepared.content_hash)
+            )
+            if media is None:
+                media = UserMedia(
+                    content_hash=prepared.content_hash,
+                    original_ext=prepared.original_ext,
+                    width=prepared.width,
+                    height=prepared.height,
+                )
+                session.add(media)
+                session.flush()
+            photo = session.get(FigurePhoto, (str(figure_id), origin))
+            if photo is None:
+                session.add(FigurePhoto(figure_id=str(figure_id), origin=origin, media_id=media.id))
+            else:
+                photo.media_id = media.id
+            result = UserPhotoResult(
+                media_id=media.id,
+                image_url=f"/api/v1/media/{media.id}/256",
+                width=media.width,
+                height=media.height,
+            )
+            session.commit()
+            return result
+
+    @app.get("/api/v1/media/{media_id}/{size}")
+    def get_user_photo(media_id: UUID, size: int):
+        if size not in {256, 512}:
+            raise HTTPException(404, "image_not_found")
+        with Session(engine) as session:
+            media = session.get(UserMedia, str(media_id))
+            if media is None or session.scalar(
+                select(func.count())
+                .select_from(FigurePhoto)
+                .where(FigurePhoto.media_id == media.id)
+            ) == 0:
+                raise HTTPException(404, "image_not_found")
+            path = media_path(settings.data_dir, media.content_hash, f"{size}.webp")
+        if not path.is_file():
+            raise HTTPException(404, "image_not_found")
+        return FileResponse(
+            path,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
 
     @app.get("/api/v1/collection/{figure_id}/batches", response_model=list[Batch])
     def batches(figure_id: UUID):

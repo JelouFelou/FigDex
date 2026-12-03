@@ -8,7 +8,7 @@ import pytest
 
 from app.providers.bricklink import sold_price_from_payload
 from app.providers.contracts import ProviderError
-from app.providers.rebrickable import RebrickableProvider
+from app.providers.rebrickable import RebrickableProvider, catalog_image_url
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -36,9 +36,17 @@ def test_rebrickable_search_pagination_and_unknown_fields():
             assert first.items[0].season is None
             assert first.items[0].character is None
             assert first.items[0].image_url is None
+            assert first.items[1].image_url == "https://cdn.rebrickable.com/media/test.png"
             assert requests[1].url.params["page"] == "2"
 
     asyncio.run(scenario())
+
+
+def test_catalog_image_urls_accept_only_provider_cdn():
+    assert catalog_image_url("https://cdn.rebrickable.com/media/sets/fig-1/1.jpg")
+    assert catalog_image_url("https://cdn.rebrickable.com.evil.test/media/a.jpg") is None
+    assert catalog_image_url("http://cdn.rebrickable.com/media/a.jpg") is None
+    assert catalog_image_url("https://cdn.rebrickable.com/private/a.jpg") is None
 
 
 @pytest.mark.parametrize(
@@ -94,6 +102,30 @@ def test_set_membership_preserves_quantity_and_does_not_invent_season():
                 await provider.get_set_figures("70614")
             with pytest.raises(ProviderError, match="invalid_figure_id"):
                 await provider.get_figure("../../settings")
+
+    asyncio.run(scenario())
+
+
+def test_set_variant_search_uses_exact_number_and_reports_ambiguity():
+    def handler(request):
+        assert request.url.path == "/api/v3/lego/sets/"
+        assert request.url.params["search"] == "12345"
+        return httpx.Response(200, json={
+            "count": 3, "next": None,
+            "results": [
+                {"set_num": "12345-1", "name": "A"},
+                {"set_num": "12345-2", "name": "B"},
+                {"set_num": "912345-1", "name": "Unrelated"},
+            ],
+        })
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            variants, has_next = await RebrickableProvider(
+                client, "fixture-key"
+            ).find_set_variants("12345")
+            assert variants == ["12345-1", "12345-2"]
+            assert not has_next
 
     asyncio.run(scenario())
 

@@ -5,6 +5,7 @@ The caller owns/closes the AsyncClient. No image download, disk cache or import.
 """
 
 import re
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import ValidationError
@@ -14,13 +15,30 @@ from app.providers.contracts import CatalogFigure, CatalogPage, ProviderError
 BASE_URL = "https://rebrickable.com/api/v3/lego/"
 
 
+def catalog_image_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    url = urlsplit(value)
+    if (
+        url.scheme == "https"
+        and url.netloc == "cdn.rebrickable.com"
+        and url.path.startswith("/media/")
+        and not url.username
+        and not url.password
+        and not url.query
+        and not url.fragment
+    ):
+        return value
+    return None
+
+
 def figure_from_payload(payload: dict) -> CatalogFigure:
     return CatalogFigure(
         provider="rebrickable",
         external_id=payload["set_num"],
         name=payload.get("name") or payload["set_name"],
-        # Images stay disabled until display/cache rights are reviewed.
-        image_url=None,
+        # Show only provider-supplied CDN URLs. No server-side download or storage.
+        image_url=catalog_image_url(payload.get("set_img_url")),
         quantity=payload.get("quantity", 1),
     )
 
@@ -92,3 +110,20 @@ class RebrickableProvider:
         if not re.fullmatch(r"\d+-\d+", set_number):
             raise ProviderError("explicit_set_variant_required")
         return await self._page(f"sets/{set_number}/minifigs/", page)
+
+    async def find_set_variants(self, base_number: str, page: int = 1) -> tuple[list[str], bool]:
+        if not re.fullmatch(r"[0-9]{2,10}", base_number) or not 1 <= page <= 10:
+            raise ProviderError("invalid_set_number")
+        data = await self._get(
+            "sets/", {"search": base_number, "page": page, "page_size": 100}
+        )
+        try:
+            matches = [
+                item["set_num"] for item in data["results"]
+                if isinstance(item, dict)
+                and isinstance(item.get("set_num"), str)
+                and re.fullmatch(rf"{base_number}-[1-9][0-9]{{0,3}}", item["set_num"])
+            ]
+            return matches, bool(data.get("next"))
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ProviderError("invalid_response") from exc

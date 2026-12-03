@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
@@ -42,3 +43,46 @@ def test_missing_key_and_invalid_query_are_explicit(client):
         == "catalog_key_missing"
     )
     assert client.get("/api/v1/catalog/search", params={"q": "J", "page": 1}).status_code == 422
+
+
+def test_catalog_choice_creates_only_selected_figure_and_is_idempotent(data_dir):
+    fixture = json.loads((Path(__file__).parent / "fixtures/rebrickable.json").read_text())
+
+    def handle(request):
+        assert request.url.path == "/api/v3/lego/minifigs/fig-900001/"
+        return httpx.Response(200, json=fixture["results"][0])
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    with TestClient(
+        create_app(Settings(data_dir=data_dir), RebrickableProvider(upstream, "fixture-key")),
+        base_url="http://localhost",
+    ) as client:
+        status = client.get(
+            "/api/v1/catalog/status", params={"ids": "fig-900001,fig-900002"}
+        ).json()
+        assert status == {
+            "fig-900001": {"quantity": 0, "wishlist": False},
+            "fig-900002": {"quantity": 0, "wishlist": False},
+        }
+        key = str(uuid4())
+        endpoint = "/api/v1/catalog/figures/fig-900001/collection"
+        headers = {"Idempotency-Key": key, "X-FigDex-Request": "1"}
+        payload = {"origin": "lego", "condition": "used", "quantity": 2}
+        first = client.post(endpoint, json=payload, headers=headers)
+        assert first.status_code == 201
+        assert client.post(endpoint, json=payload, headers=headers).json() == first.json()
+        assert client.get("/api/v1/statistics").json()["copies"] == 2
+        assert client.get("/api/v1/catalog/status", params={"ids": "fig-900001"}).json()[
+            "fig-900001"
+        ]["quantity"] == 2
+        wishlist = client.post(
+            "/api/v1/catalog/figures/fig-900001/wishlist",
+            json={"desired_origin": "lego", "quantity_remaining": 1},
+            headers={"Idempotency-Key": str(uuid4()), "X-FigDex-Request": "1"},
+        )
+        assert wishlist.status_code == 201
+        assert wishlist.json()["figure_id"] == first.json()["figure_id"]
+        assert client.get("/api/v1/catalog/status", params={"ids": "fig-900001"}).json()[
+            "fig-900001"
+        ]["wishlist"] is True
+        assert client.get("/api/v1/statistics").json()["variants"] == 1

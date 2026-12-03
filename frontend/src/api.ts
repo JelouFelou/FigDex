@@ -1,6 +1,6 @@
 export type Origin = 'lego' | 'replica' | 'third_party';
 export type Card = {
-  figure_id: string; name: string; theme: string | null; origin: Origin; quantity: number; favorite: boolean;
+  figure_id: string; name: string; theme: string | null; origin: Origin; quantity: number; favorite: boolean; image_url: string | null; image_is_reference: boolean;
 };
 export type CollectionPage = { items: Card[]; total: number; page: number; page_size: number };
 export type Statistics = { copies: number; variants: number; groups: number; duplicates: number };

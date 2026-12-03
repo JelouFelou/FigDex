@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowRight, Box, Boxes, Check, ChevronLeft, ChevronRight,
+  ArrowRight, Box, Boxes, Check, ChevronLeft, ChevronRight,
   CircleHelp, Database, Grid2X2, LayoutDashboard, Library, Plus, Search, Settings,
   ShieldCheck, Sparkles, X, Heart, BookOpen, ListPlus,
 } from 'lucide-react';
@@ -10,10 +10,11 @@ import { api, ApiError, type Card, type CollectionPage, type Statistics } from '
 import { messages, type Language } from './i18n';
 import './styles.css';
 import { DetailsDialog } from './DetailsDialog';
-import { CatalogView } from './CatalogView';
+import { CatalogView, type CatalogRequest } from './CatalogView';
 import { WishlistView } from './WishlistView';
+import { SetsView } from './SetsView';
 
-type View = 'dashboard' | 'collection' | 'favorites' | 'catalog' | 'wishlist' | 'settings';
+type View = 'dashboard' | 'collection' | 'favorites' | 'catalog' | 'wishlist' | 'sets' | 'settings';
 type Words = typeof messages.pl;
 
 function FigureMark() {
@@ -101,8 +102,7 @@ function CardGrid({ cards, t, onAdd, onDetails, onFavorite }: { cards: Card[]; t
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, transform: `translateY(${row.start}px)`,
       }}>
         {cards.slice(row.index * columns, (row.index + 1) * columns).map(card => <article className="figure-card" key={`${card.figure_id}:${card.origin}`}>
-          <div className={`figure-image ${card.origin}`}><span className="quantity">×{card.quantity}</span><button className={`favorite-button ${card.favorite ? 'selected' : ''}`} onClick={() => onFavorite(card)} aria-label={`${t.favorites}: ${card.name} (${t[card.origin]})`} aria-pressed={card.favorite}><Heart size={17} fill={card.favorite ? 'currentColor' : 'none'} /></button><FigureMark />
-            <span className="image-label">{t.noImage}</span></div>
+          <div className={`figure-image ${card.origin}`}><span className="quantity">×{card.quantity}</span><button className={`favorite-button ${card.favorite ? 'selected' : ''}`} onClick={() => onFavorite(card)} aria-label={`${t.favorites}: ${card.name} (${t[card.origin]})`} aria-pressed={card.favorite}><Heart size={17} fill={card.favorite ? 'currentColor' : 'none'} /></button>{card.image_url ? <img src={card.image_url} alt={card.name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; event.currentTarget.nextElementSibling?.removeAttribute('hidden'); }} /> : null}<span hidden={!!card.image_url} className="image-fallback"><FigureMark /><span className="image-label">{t.noImage}</span></span>{card.image_is_reference && <span className="reference-badge">{t.referencePhoto}</span>}</div>
           <div className="figure-details"><div className="card-meta"><span className={`origin ${card.origin}`}>{t[card.origin]}</span>
             <button className="icon-button" aria-label={`${t.addMore}: ${card.name}`} onClick={() => onAdd(card)}><Plus size={18} /></button></div>
             <h3 title={card.name}>{card.name}</h3><p>{card.theme || t.noTheme}</p><button className="card-details" onClick={() => onDetails(card)}>{t.details}</button><div className="price">— <span>{t.noPrice}</span></div>
@@ -119,6 +119,9 @@ function App() {
   const [stats, setStats] = useState<Statistics | null>(null);
   const [collection, setCollection] = useState<CollectionPage | null>(null);
   const [query, setQuery] = useState('');
+  const [headerQuery, setHeaderQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<'collection' | 'catalog'>('collection');
+  const [catalogRequest, setCatalogRequest] = useState<CatalogRequest>(null);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -198,12 +201,27 @@ function App() {
     } catch { setError(true); }
   }
 
+  function submitGlobalSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const searched = headerQuery.trim();
+    if (searchScope === 'catalog') {
+      if (searched.length < 2) return;
+      setCatalogRequest(previous => ({ query: searched, serial: (previous?.serial ?? 0) + 1 }));
+      setView('catalog');
+    } else {
+      setQuery(searched);
+      setPage(1);
+      setView('collection');
+    }
+  }
+
   const nav = [
     { key: 'dashboard' as const, icon: LayoutDashboard },
     { key: 'collection' as const, icon: Boxes },
     { key: 'favorites' as const, icon: Heart },
     { key: 'catalog' as const, icon: BookOpen },
     { key: 'wishlist' as const, icon: ListPlus },
+    { key: 'sets' as const, icon: Box },
     { key: 'settings' as const, icon: Settings },
   ];
   const metrics = [
@@ -225,24 +243,29 @@ function App() {
       <div className="sidebar-bottom"><div className="local-note"><ShieldCheck size={17} /><span>{t.local}</span><i /></div>
         <div className="profile"><div className="avatar">C</div><div><strong>Collector</strong><small>{t.privateSpace}</small></div></div></div>
     </aside>
-    <div className="workspace"><header className="topbar"><div><span>FigDex</span><ChevronRight size={13} /><strong>{t[view]}</strong></div><span className="version">v0.1 <i /></span></header>
+    <div className="workspace"><header className="topbar"><div className="topbar-location"><span>FigDex</span><ChevronRight size={13} /><strong>{t[view]}</strong></div>
+      <form className="global-search" role="search" onSubmit={submitGlobalSearch}>
+        <select aria-label={t.searchScope} value={searchScope} onChange={event => setSearchScope(event.target.value as 'collection' | 'catalog')}><option value="collection">{t.collection}</option><option value="catalog">{t.catalog}</option></select>
+        <Search size={17} aria-hidden="true" /><input type="search" aria-label={t.search} placeholder={searchScope === 'catalog' ? t.catalogQuery : t.searchPlaceholder} value={headerQuery} onChange={event => setHeaderQuery(event.target.value)} maxLength={100} />
+        <button type="submit" aria-label={t.catalogSearch}>{t.catalogSearch}</button>
+      </form>
+      <button className="topbar-add" onClick={() => setDialog({ figure: null })}><Plus size={17} />{t.add}</button>
+    </header>
       <main id="content">
         <div className="page-heading"><div><div className="eyebrow">{view === 'dashboard' ? 'COLLECTOR / FIGDEX' : `FIGDEX / ${t[view]}`}</div>
-          <h1>{view === 'dashboard' ? t.hello : t[view]}</h1><p>{view === 'dashboard' ? t.intro : view === 'catalog' ? t.catalogIntro : view === 'wishlist' ? t.wishlistIntro : view === 'collection' || view === 'favorites' ? t.collectionIntro : t.settingsIntro}</p></div>
-          {view !== 'settings' && view !== 'catalog' && view !== 'wishlist' && <button className="primary" onClick={() => setDialog({ figure: null })}><Plus size={18} />{t.add}</button>}
+          <h1>{view === 'dashboard' ? t.hello : t[view]}</h1><p>{view === 'dashboard' ? t.intro : view === 'catalog' ? t.catalogIntro : view === 'wishlist' ? t.wishlistIntro : view === 'sets' ? (language === 'pl' ? 'Zarządzaj posiadanymi zestawami LEGO.' : 'Manage your owned LEGO sets.') : view === 'collection' || view === 'favorites' ? t.collectionIntro : t.settingsIntro}</p></div>
         </div>
         {(error || settingsError) && <div className="error error-banner" role="alert">{t.error}<button className="secondary" onClick={() => setRevision(r => r + 1)}>{t.retry}</button></div>}
-        {view === 'dashboard' && <div className="dashboard-search"><div className="section-label">{t.catalogSearchTitle}<span className="fine-line" /></div><CatalogView t={t} /></div>}
+        <div hidden={view !== 'catalog'}><CatalogView key={catalogRequest?.serial ?? 0} t={t} request={catalogRequest} revision={revision} onChanged={() => setRevision(r => r + 1)} /></div>
         {view === 'dashboard' && <>
           <div className="section-label">{t.overview}<span className="fine-line" /></div>
           <div className="metrics">{metrics.map(({ label, value, icon: Icon, hint }) => <article className="metric" key={label} title={hint}><div><span>{label}</span><Icon size={18} /></div><strong>{value === undefined ? '—' : new Intl.NumberFormat(language).format(value)}</strong>{hint && <CircleHelp className="metric-help" size={13} />}</article>)}</div>
         </>}
-        {view === 'catalog' ? <CatalogView t={t} /> : view === 'wishlist' ? <WishlistView t={t} revision={revision} onChanged={() => setRevision(r => r + 1)} onTransferred={setTransferUndoId} /> : view === 'settings' ? <div className="settings-stack"><section className="settings-card"><div className="settings-icon"><Settings size={22} /></div><div><h2>{t.language}</h2><p>{t.languageDescription}</p></div><select aria-label={t.language} value={language} disabled={languageSaving || !settingsReady} onChange={event => void changeLanguage(event.target.value as Language)}><option value="pl">Polski</option><option value="en">English</option></select></section>
+        {view === 'catalog' ? null : view === 'wishlist' ? <WishlistView t={t} revision={revision} onChanged={() => setRevision(r => r + 1)} onTransferred={setTransferUndoId} /> : view === 'sets' ? <SetsView language={language} onOpenCatalog={number => { setCatalogRequest(previous => ({ query: number, serial: (previous?.serial ?? 0) + 1 })); setView('catalog'); }} /> : view === 'settings' ? <div className="settings-stack"><section className="settings-card"><div className="settings-icon"><Settings size={22} /></div><div><h2>{t.language}</h2><p>{t.languageDescription}</p></div><select aria-label={t.language} value={language} disabled={languageSaving || !settingsReady} onChange={event => void changeLanguage(event.target.value as Language)}><option value="pl">Polski</option><option value="en">English</option></select></section>
           <section className="settings-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{t.integrations}</h2><p>{t.integrationsText}</p><div className="provider-status"><span>Rebrickable</span><small>{integrations ? integrations.rebrickable.configured ? t.keyConfigured : t.keyMissing : t.pending}</small></div><p>{t.rebrickableSetup}</p><div className="provider-status"><span>BrickLink</span><small>{t.pending}</small></div></div></section>
-          <div className="milestone"><ArrowDownToLine size={20} /><div><strong>{t.foundation}</strong><p>{t.foundationText}</p></div></div>
         </div> : <section className="collection-section">
           <div className="collection-toolbar"><h2>{view === 'dashboard' ? t.latest : t[view]}<span>{collection?.total ?? '—'}</span></h2>
-            {view === 'dashboard' ? <button className="text-button" onClick={() => setView('collection')}>{t.seeAll}<ArrowRight size={16} /></button> : <label className="search-box"><Search size={17} /><input type="search" aria-label={t.search} placeholder={t.searchPlaceholder} value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>}
+            {view === 'dashboard' && <button className="text-button" onClick={() => setView('collection')}>{t.seeAll}<ArrowRight size={16} /></button>}
           </div>
           {loading ? <div className="loading" role="status">{t.loading}<div className="loading-line" /></div> : collection && !error && (collection.items.length > 0 ? <>
             <CardGrid cards={collection.items} t={t} onAdd={figure => setDialog({ figure })} onDetails={setDetails} onFavorite={card => void toggleFavorite(card)} />
@@ -251,10 +274,8 @@ function App() {
             <span className="eyebrow">{query ? 'FIGDEX' : '01 / FIGDEX'}</span><h2>{query ? t.noResults : view === 'favorites' ? t.favoritesEmpty : t.emptyTitle}</h2><p>{query ? t.noResultsText : view === 'favorites' ? t.favoritesEmptyText : t.emptyText}</p>
             {!query && view !== 'favorites' && <button className="secondary" onClick={() => setDialog({ figure: null })}><Plus size={17} />{t.add}</button>}
           </div>)}
-          <div className="collection-footnote"><ShieldCheck size={14} />{t.local}<span />{t.groupExplanation}</div>
         </section>}
       </main>
-      <footer className="workspace-footer"><span>FigDex <span className="footer-dot">·</span> Collector</span><span>{t.foundation} / 01</span></footer>
     </div>
     {dialog && <AddDialog t={t} figure={dialog.figure} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setNotice(true); setRevision(r => r + 1); }} />}
     {details && <DetailsDialog card={details} t={t} onClose={() => setDetails(null)} onChanged={() => setRevision(r => r + 1)} onDeleted={id => { setUndoId(id); setRevision(r => r + 1); }} />}

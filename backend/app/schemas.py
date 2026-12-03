@@ -7,6 +7,39 @@ Condition = Literal["new", "used", "damaged"]
 Completeness = Literal["complete", "incomplete"]
 
 
+class SetImportPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["lego_builder_json", "csv", "list"]
+    content: str = Field(max_length=2 * 1024 * 1024)
+
+
+class SetImportEntry(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    number: str = Field(pattern=r"^[0-9]{2,10}(?:-[1-9][0-9]{0,3})?$", max_length=15)
+    name: str | None = Field(default=None, max_length=200)
+    quantity: int = Field(ge=1, le=10000, strict=True)
+    action: Literal["add", "keep", "replace"]
+
+
+class SetImportCommit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["lego_builder_json", "csv", "list", "manual"]
+    entries: list[SetImportEntry] = Field(max_length=5000)
+
+
+class SetUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    version: int = Field(ge=1)
+    name: str | None = Field(default=None, max_length=200)
+    quantity: int = Field(ge=1, le=10000, strict=True)
+
+
+class SetVariantSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    canonical_number: str = Field(pattern=r"^[0-9]{2,10}-[1-9][0-9]{0,3}$", max_length=15)
+
+
 class AddItem(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -33,6 +66,21 @@ class ItemCreated(BaseModel):
     figure_id: str
 
 
+class CatalogCollectionAdd(BaseModel):
+    origin: Origin
+    condition: Condition
+    completeness: Completeness | None = None
+    quantity: int = Field(default=1, ge=1, le=10000, strict=True)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class CatalogWishlistAdd(BaseModel):
+    desired_origin: Origin | None = None
+    quantity_remaining: int = Field(default=1, ge=1, le=10000, strict=True)
+    priority: int = Field(default=2, ge=1, le=3, strict=True)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
 class CollectionCard(BaseModel):
     figure_id: str
     name: str
@@ -40,6 +88,15 @@ class CollectionCard(BaseModel):
     origin: Origin
     quantity: int
     favorite: bool
+    image_url: str | None = None
+    image_is_reference: bool = False
+
+
+class UserPhotoResult(BaseModel):
+    media_id: str
+    image_url: str
+    width: int
+    height: int
 
 
 class CollectionPage(BaseModel):

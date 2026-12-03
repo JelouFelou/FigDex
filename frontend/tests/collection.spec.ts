@@ -26,11 +26,13 @@ test('real API: manual collection, replica grouping, local search and persistent
   await page.screenshot({ path: path.resolve('../.cache/preview-collection.png'), fullPage: true });
 
   await page.getByRole('navigation').getByRole('button', { name: 'Kolekcja' }).click();
-  await page.getByRole('searchbox').fill('zane');
+  await page.getByRole('search').getByRole('searchbox').fill('zane');
+  await page.getByRole('search').getByRole('button').click();
   await expect(page.getByText('Nie znaleziono figurek')).toBeVisible();
-  await page.getByRole('searchbox').fill('jay');
+  await page.getByRole('search').getByRole('searchbox').fill('jay');
+  await page.getByRole('search').getByRole('button').click();
   await expect(page.locator('.figure-card')).toHaveCount(2);
-  await page.getByRole('button', { name: 'Dodaj figurkę' }).click();
+  await page.getByRole('button', { name: 'Dodaj figurkę' }).first().click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
@@ -39,7 +41,7 @@ test('real API: manual collection, replica grouping, local search and persistent
   await page.getByLabel('Język interfejsu').selectOption('en');
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Every figure has a story.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your collection' })).toBeVisible();
   await expect(page.locator('.figure-card')).toHaveCount(2);
   await expect(page.locator('.figure-card').first()).toContainText('Jay — test lokalny');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
@@ -63,10 +65,10 @@ test('settings load failure is visible and retry restores the language control',
   await page.goto('/');
   await expect(page.getByRole('alert')).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: /Settings|Ustawienia/ }).click();
-  await expect(page.getByRole('combobox')).toBeDisabled();
+  await expect(page.getByLabel(/Język interfejsu|Interface language/)).toBeDisabled();
   await page.unroute('**/api/v1/settings');
   await page.getByRole('button', { name: /Try again|Spróbuj ponownie/ }).click();
-  await expect(page.getByRole('combobox')).toBeEnabled();
+  await expect(page.getByLabel(/Język interfejsu|Interface language/)).toBeEnabled();
   await expect(page.getByRole('alert')).not.toBeVisible();
 });
 
@@ -120,17 +122,17 @@ test('catalog without a key explains configuration and keeps the collection unch
   });
   const before = await (await request.get('http://127.0.0.1:5174/api/v1/statistics')).json();
   await page.goto('/');
-  await expect(page.getByText('Wyszukaj figurkę w katalogu')).toBeVisible();
-  await page.getByLabel('Nazwa figurki, ID lub numer zestawu z sufiksem').fill('Jay');
-  await page.getByRole('button', { name: 'Szukaj' }).click();
+  await page.getByLabel('Zakres wyszukiwania').selectOption('catalog');
+  await page.getByRole('search').getByRole('searchbox').fill('Jay');
+  await page.getByRole('search').getByRole('button').click();
   await expect(page.getByRole('alert')).toContainText('Brak klucza Rebrickable');
   const after = await (await request.get('http://127.0.0.1:5174/api/v1/statistics')).json();
   expect(after).toEqual(before);
   await page.getByRole('navigation').getByRole('button', { name: 'Katalog' }).click();
-  await expect(page.getByLabel('Nazwa figurki, ID lub numer zestawu z sufiksem')).toBeVisible();
+  await expect(page.getByRole('search').getByRole('searchbox')).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: 'Ustawienia' }).click();
   await expect(page.locator('.provider-status').first()).toContainText('Brak klucza');
-  await expect(page.getByText(/FIGDEX_REBRICKABLE_API_KEY/)).toBeVisible();
+  await expect(page.locator('.settings-stack').getByText(/FIGDEX_REBRICKABLE_API_KEY/)).toBeVisible();
 });
 
 test('wishlist partial and full transfer updates collection atomically', async ({ page, request }) => {
