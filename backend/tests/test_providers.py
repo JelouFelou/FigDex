@@ -111,10 +111,13 @@ def test_set_variant_search_uses_exact_number_and_reports_ambiguity():
         assert request.url.path == "/api/v3/lego/sets/"
         assert request.url.params["search"] == "12345"
         return httpx.Response(200, json={
-            "count": 3, "next": None,
+            "count": 5, "next": None,
             "results": [
-                {"set_num": "12345-1", "name": "A"},
+                {"set_num": "12345-1", "name": "A", "year": 2020,
+                 "num_parts": 100, "set_img_url": "https://cdn.rebrickable.com/media/a.jpg"},
                 {"set_num": "12345-2", "name": "B"},
+                {"set_num": "12345-17", "name": "Series 9 - Complete - All Sets"},
+                {"set_num": "12345-18", "name": "Series 9 Complete Figure"},
                 {"set_num": "912345-1", "name": "Unrelated"},
             ],
         })
@@ -124,8 +127,16 @@ def test_set_variant_search_uses_exact_number_and_reports_ambiguity():
             variants, has_next = await RebrickableProvider(
                 client, "fixture-key"
             ).find_set_variants("12345")
-            assert variants == ["12345-1", "12345-2"]
+            assert variants == ["12345-1", "12345-2", "12345-18"]
             assert not has_next
+            details, _ = await RebrickableProvider(
+                client, "fixture-key"
+            ).find_set_variant_details("12345")
+            assert details[0]["name"] == "A"
+            assert details[0]["year"] == 2020
+            assert details[0]["num_parts"] == 100
+            assert details[0]["image_url"] == "https://cdn.rebrickable.com/media/a.jpg"
+            assert [row["number"] for row in details] == variants
 
     asyncio.run(scenario())
 

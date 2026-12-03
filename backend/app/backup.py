@@ -15,7 +15,7 @@ from pathlib import Path
 from app.config import Settings
 from app.media import media_path
 
-SCHEMA_VERSION = "0009"
+SCHEMA_VERSION = "0010"
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
 

@@ -30,9 +30,11 @@ from app.models import (
     FigureSource,
     Mutation,
     OwnedSet,
+    OwnedSetVariant,
     Preference,
     SetFigure,
     SetImportSession,
+    SetVariantFigure,
     UndoAction,
     UserMedia,
     WishlistItem,
@@ -55,6 +57,7 @@ from app.schemas import (
     SetImportPreview,
     SetUpdate,
     SetVariantSelection,
+    SetVariantSelectionList,
     Statistics,
     TransferResult,
     TransferUndone,
@@ -81,7 +84,7 @@ def create_app(
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         # Migration is explicit: startup must fail if the database is not ready.
         with engine.connect() as connection:
-            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0009":
+            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0010":
                 raise RuntimeError("Run alembic upgrade head before starting FigDex")
         sync_task = None
         if settings.rebrickable_api_key.get_secret_value() or provider is not None:
@@ -151,6 +154,27 @@ def create_app(
             "sync_error": item.sync_error, "sync_page": item.sync_page,
             "sync_queued": item.sync_after is not None,
         }
+
+    def refresh_variant_group_status(session: Session, set_id: str):
+        owned = session.get(OwnedSet, set_id)
+        if not owned:
+            return
+        variants = session.scalars(select(OwnedSetVariant).where(
+            OwnedSetVariant.owned_set_id == set_id
+        )).all()
+        if not variants:
+            return
+        if any(variant.catalog_status == "pending" for variant in variants):
+            owned.catalog_status = "pending"
+        elif any(variant.catalog_status == "failed" for variant in variants):
+            owned.catalog_status = "failed"
+        elif all(variant.catalog_status == "no_minifigs" for variant in variants):
+            owned.catalog_status = "no_minifigs"
+        else:
+            owned.catalog_status = "ready"
+        owned.sync_error = next(
+            (variant.sync_error for variant in variants if variant.sync_error), None
+        )
 
     @app.post("/api/v1/sets/import/preview")
     def preview_set_import(payload: SetImportPreview):
@@ -233,6 +257,13 @@ def create_app(
                 else:
                     if not current:
                         raise HTTPException(409, "set_not_owned")
+                    selections = session.scalars(select(OwnedSetVariant).where(
+                        OwnedSetVariant.owned_set_id == current.id
+                    )).all()
+                    if len(selections) > 1 and entry.quantity != current.quantity:
+                        raise HTTPException(409, "variant_quantities_required")
+                    if len(selections) == 1:
+                        selections[0].quantity = entry.quantity
                     current.quantity = entry.quantity
                     current.name = entry.name
                     current.version += 1
@@ -271,7 +302,76 @@ def create_app(
             queued = session.scalar(select(func.count()).select_from(OwnedSet).where(
                 OwnedSet.sync_after.is_not(None)
             )) or 0
+            queued += session.scalar(select(func.count()).select_from(OwnedSetVariant).where(
+                OwnedSetVariant.sync_after.is_not(None)
+            )) or 0
             return {"total": sum(counts.values()), "counts": counts, "queued": queued}
+
+    @app.get("/api/v1/sets/sync/needs-choice")
+    def sets_needing_choice():
+        with Session(engine) as session:
+            statement = select(OwnedSet).where(
+                OwnedSet.variant_candidates.is_not(None),
+                OwnedSet.catalog_status == "unresolved",
+            )
+            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            items = session.scalars(statement.order_by(OwnedSet.number).limit(100)).all()
+            return {"total": total, "items": [set_view(item) for item in items]}
+
+    @app.get("/api/v1/sets/{set_id}/variants")
+    async def set_variant_details(set_id: str):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            candidates = json.loads(owned.variant_candidates) if owned.variant_candidates else []
+            base_number = owned.number
+        if not candidates:
+            raise HTTPException(409, "set_variant_not_required")
+        details: dict[str, dict] = {}
+        for page_number in range(1, 11):
+            rows, has_next = await catalog_request(
+                lambda live, p=page_number: live.find_set_variant_details(base_number, p)
+            )
+            details.update({row["number"]: row for row in rows if row["number"] in candidates})
+            if not has_next:
+                break
+        return {"items": [details[number] for number in candidates if number in details]}
+
+    async def current_variant_numbers(base_number: str) -> set[str]:
+        matches: set[str] = set()
+        for page_number in range(1, 11):
+            numbers, has_next = await catalog_request(
+                lambda live, p=page_number: live.find_set_variants(base_number, p)
+            )
+            matches.update(numbers)
+            if not has_next:
+                return matches
+        raise HTTPException(502, "set_match_incomplete")
+
+    @app.post("/api/v1/sets/{set_id}/variant-options")
+    async def restore_set_variant_options(set_id: str):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if "-" in owned.number:
+                raise HTTPException(409, "base_set_number_required")
+            base_number = owned.number
+        matches = await current_variant_numbers(base_number)
+        if not matches:
+            raise HTTPException(404, "set_not_found_in_catalog")
+        with Session(engine) as session, session.begin():
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            updated_candidates = json.dumps(sorted(matches))
+            if owned.variant_candidates != updated_candidates:
+                owned.variant_candidates = updated_candidates
+                owned.version += 1
+                owned.updated_at = datetime.now(UTC).isoformat()
+            session.flush()
+            return set_view(owned)
 
     @app.post("/api/v1/sets/sync/start")
     def start_set_sync():
@@ -285,6 +385,19 @@ def create_app(
             )).all()
             now = datetime.now(UTC).isoformat()
             for item in items:
+                selections = session.scalars(select(OwnedSetVariant).where(
+                    OwnedSetVariant.owned_set_id == item.id
+                )).all()
+                if selections:
+                    for selection in selections:
+                        if selection.catalog_status == "failed" and selection.sync_after is None:
+                            selection.catalog_status = "pending"
+                            selection.sync_error = None
+                            selection.sync_attempts = 0
+                            selection.sync_after = now
+                            queued += 1
+                    refresh_variant_group_status(session, item.id)
+                    continue
                 if item.variant_candidates:
                     needs_choice += 1
                     continue
@@ -305,13 +418,40 @@ def create_app(
             owned = session.get(OwnedSet, set_id)
             if not owned:
                 raise HTTPException(404, "set_not_found")
-            total = session.scalar(select(func.count()).select_from(SetFigure).where(
-                SetFigure.owned_set_id == set_id
-            )) or 0
-            figures = session.scalars(select(SetFigure).where(
-                SetFigure.owned_set_id == set_id
-            ).order_by(SetFigure.external_id).offset((page - 1) * 48).limit(48)).all()
-            ids = [row.external_id for row in figures]
+            variants = session.scalars(select(OwnedSetVariant).where(
+                OwnedSetVariant.owned_set_id == set_id
+            ).order_by(OwnedSetVariant.number)).all()
+            entries: dict[str, dict] = {}
+            if variants:
+                quantities = {variant.number: variant.quantity for variant in variants}
+                rows = session.scalars(select(SetVariantFigure).where(
+                    SetVariantFigure.owned_set_id == set_id
+                )).all()
+                for row in rows:
+                    entry = entries.setdefault(row.external_id, {
+                        "external_id": row.external_id, "name": row.name,
+                        "image_url": row.image_url, "per_set": 0,
+                        "expected": 0, "variant_numbers": [],
+                    })
+                    entry["per_set"] += row.quantity
+                    entry["expected"] += row.quantity * quantities[row.variant_number]
+                    entry["variant_numbers"].append(row.variant_number)
+            else:
+                rows = session.scalars(select(SetFigure).where(
+                    SetFigure.owned_set_id == set_id
+                )).all()
+                for row in rows:
+                    entries[row.external_id] = {
+                        "external_id": row.external_id, "name": row.name,
+                        "image_url": row.image_url, "per_set": row.quantity,
+                        "expected": row.quantity * owned.quantity,
+                        "variant_numbers": (
+                            [owned.canonical_number] if owned.canonical_number else []
+                        ),
+                    }
+            total = len(entries)
+            figures = [entries[key] for key in sorted(entries)][(page - 1) * 48:page * 48]
+            ids = [row["external_id"] for row in figures]
             sources = dict(session.execute(select(
                 FigureSource.external_id, FigureSource.figure_id
             ).where(FigureSource.provider == "rebrickable",
@@ -331,23 +471,39 @@ def create_app(
             )).all()) if figure_ids else set()
             return {
                 "set": set_view(owned), "total": total, "page": page,
+                "selected_variants": [{
+                    "number": variant.number, "quantity": variant.quantity,
+                    "catalog_status": variant.catalog_status,
+                    "sync_error": variant.sync_error,
+                } for variant in variants],
                 "items": [{
-                    "external_id": row.external_id, "name": row.name,
-                    "image_url": row.image_url, "per_set": row.quantity,
-                    "expected": row.quantity * owned.quantity,
+                    **row,
                     "owned_lego": owned_counts.get(
-                        sources.get(row.external_id, ""), {}
+                        sources.get(row["external_id"], ""), {}
                     ).get("lego", 0),
                     "owned_replica": owned_counts.get(
-                        sources.get(row.external_id, ""), {}
+                        sources.get(row["external_id"], ""), {}
                     ).get("replica", 0),
-                    "wishlist": sources.get(row.external_id) in wishlist_ids,
+                    "wishlist": sources.get(row["external_id"]) in wishlist_ids,
                     "verification": "unknown",
                 } for row in figures],
             }
 
     @app.post("/api/v1/sets/{set_id}/variant")
-    def select_set_variant(set_id: str, payload: SetVariantSelection):
+    async def select_set_variant(set_id: str, payload: SetVariantSelection):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if owned.version != payload.version:
+                raise HTTPException(409, "version_conflict")
+            base_number = owned.number
+            candidates = json.loads(owned.variant_candidates) if owned.variant_candidates else []
+            if payload.canonical_number not in candidates:
+                raise HTTPException(422, "variant_not_in_candidates")
+        valid_numbers = await current_variant_numbers(base_number)
+        if payload.canonical_number not in valid_numbers:
+            raise HTTPException(422, "variant_not_in_candidates")
         with Session(engine) as session, session.begin():
             owned = session.get(OwnedSet, set_id)
             if not owned:
@@ -358,7 +514,6 @@ def create_app(
             if payload.canonical_number not in candidates:
                 raise HTTPException(422, "variant_not_in_candidates")
             owned.canonical_number = payload.canonical_number
-            owned.variant_candidates = None
             owned.catalog_status = "pending"
             owned.sync_error = None
             owned.sync_after = datetime.now(UTC).isoformat()
@@ -366,6 +521,84 @@ def create_app(
             owned.sync_attempts = 0
             owned.version += 1
             session.flush()
+            return set_view(owned)
+
+    @app.get("/api/v1/sets/{set_id}/selected-variants")
+    def selected_set_variants(set_id: str):
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            variants = session.scalars(select(OwnedSetVariant).where(
+                OwnedSetVariant.owned_set_id == set_id
+            ).order_by(OwnedSetVariant.number)).all()
+            return {"items": [{
+                "number": variant.number, "quantity": variant.quantity,
+                "catalog_status": variant.catalog_status,
+                "sync_error": variant.sync_error,
+            } for variant in variants]}
+
+    @app.put("/api/v1/sets/{set_id}/selected-variants")
+    async def save_selected_set_variants(set_id: str, payload: SetVariantSelectionList):
+        numbers = [variant.number for variant in payload.variants]
+        if len(set(numbers)) != len(numbers):
+            raise HTTPException(422, "duplicate_set_variant")
+        total_quantity = sum(variant.quantity for variant in payload.variants)
+        if total_quantity > 10000:
+            raise HTTPException(422, "set_quantity_too_large")
+        with Session(engine) as session:
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if owned.version != payload.version:
+                raise HTTPException(409, "version_conflict")
+            base_number = owned.number
+            candidates = json.loads(owned.variant_candidates) if owned.variant_candidates else []
+            if not candidates or any(number not in candidates for number in numbers):
+                raise HTTPException(422, "variant_not_in_candidates")
+        valid_numbers = await current_variant_numbers(base_number)
+        if any(number not in valid_numbers for number in numbers):
+            raise HTTPException(422, "variant_not_in_candidates")
+        with Session(engine) as session, session.begin():
+            owned = session.get(OwnedSet, set_id)
+            if not owned:
+                raise HTTPException(404, "set_not_found")
+            if owned.version != payload.version:
+                raise HTTPException(409, "version_conflict")
+            candidates = json.loads(owned.variant_candidates) if owned.variant_candidates else []
+            if not candidates or any(number not in candidates for number in numbers):
+                raise HTTPException(422, "variant_not_in_candidates")
+            for old_figure in session.scalars(select(SetFigure).where(
+                SetFigure.owned_set_id == set_id
+            )).all():
+                session.delete(old_figure)
+            existing = {
+                variant.number: variant for variant in session.scalars(
+                    select(OwnedSetVariant).where(OwnedSetVariant.owned_set_id == set_id)
+                )
+            }
+            for number, variant in existing.items():
+                if number not in numbers:
+                    session.delete(variant)
+            now = datetime.now(UTC).isoformat()
+            for selected in payload.variants:
+                if selected.number in existing:
+                    existing[selected.number].quantity = selected.quantity
+                else:
+                    session.add(OwnedSetVariant(
+                        owned_set_id=set_id, number=selected.number,
+                        quantity=selected.quantity, catalog_status="pending",
+                        sync_page=1, sync_attempts=0, sync_after=now,
+                    ))
+            owned.quantity = total_quantity
+            owned.canonical_number = None
+            owned.sync_after = None
+            owned.sync_error = None
+            owned.catalog_status = "pending"
+            owned.version += 1
+            owned.updated_at = now
+            session.flush()
+            refresh_variant_group_status(session, set_id)
             return set_view(owned)
 
     @app.post("/api/v1/sets/{set_id}/retry")
@@ -376,6 +609,18 @@ def create_app(
                 raise HTTPException(404, "set_not_found")
             if owned.catalog_status not in {"failed", "unresolved"}:
                 raise HTTPException(409, "set_not_retryable")
+            selections = session.scalars(select(OwnedSetVariant).where(
+                OwnedSetVariant.owned_set_id == set_id
+            )).all()
+            if selections:
+                for selection in selections:
+                    if selection.catalog_status == "failed":
+                        selection.catalog_status = "pending"
+                        selection.sync_error = None
+                        selection.sync_after = datetime.now(UTC).isoformat()
+                        selection.sync_attempts = 0
+                refresh_variant_group_status(session, set_id)
+                return set_view(owned)
             owned.catalog_status = (
                 "pending" if owned.canonical_number or "-" in owned.number else "unresolved"
             )
@@ -393,6 +638,13 @@ def create_app(
                 raise HTTPException(404, "set_not_found")
             if item.version != payload.version:
                 raise HTTPException(409, "version_conflict")
+            selections = session.scalars(select(OwnedSetVariant).where(
+                OwnedSetVariant.owned_set_id == set_id
+            )).all()
+            if len(selections) > 1 and payload.quantity != item.quantity:
+                raise HTTPException(409, "variant_quantities_required")
+            if len(selections) == 1:
+                selections[0].quantity = payload.quantity
             item.name = payload.name
             item.quantity = payload.quantity
             item.version += 1
@@ -530,37 +782,87 @@ def create_app(
                 owned.catalog_status = "ready" if result.total else "no_minifigs"
                 owned.catalog_synced_at = datetime.now(UTC).isoformat()
 
+    async def sync_one_variant(set_id: str, variant_number: str):
+        with Session(engine) as session:
+            variant = session.get(OwnedSetVariant, (set_id, variant_number))
+            if not variant:
+                return
+            page_number = variant.sync_page
+        result = await catalog_request(
+            lambda live: live.get_set_figures(variant_number, page_number)
+        )
+        if result.total > 0 and not result.items:
+            raise HTTPException(502, "incomplete_set_figures")
+        with Session(engine) as session, session.begin():
+            variant = session.get(OwnedSetVariant, (set_id, variant_number))
+            if not variant:
+                return
+            for figure in result.items:
+                session.merge(SetVariantFigure(
+                    owned_set_id=set_id, variant_number=variant_number,
+                    external_id=figure.external_id, name=figure.name[:200],
+                    image_url=figure.image_url, quantity=figure.quantity,
+                ))
+            variant.sync_page = result.next_page or page_number
+            variant.sync_attempts = 0
+            variant.sync_error = None
+            variant.sync_after = (
+                datetime.now(UTC).isoformat() if result.next_page else None
+            )
+            variant.catalog_status = (
+                "pending" if result.next_page else
+                "ready" if result.total else "no_minifigs"
+            )
+            session.flush()
+            refresh_variant_group_status(session, set_id)
+
     async def sync_sets_worker():
         while True:
             now = datetime.now(UTC).isoformat()
             with Session(engine) as session:
-                target = session.scalar(
-                    select(OwnedSet).where(
-                        ((OwnedSet.catalog_status == "pending")
-                         & (OwnedSet.sync_after.is_not(None))
-                         & (OwnedSet.sync_after <= now))
-                        | ((OwnedSet.catalog_status == "unresolved")
-                           & (OwnedSet.variant_candidates.is_(None))
-                           & (OwnedSet.sync_after.is_not(None))
-                           & (OwnedSet.sync_after <= now))
-                        | ((OwnedSet.catalog_status == "failed")
-                           & (OwnedSet.sync_after.is_not(None))
-                           & (OwnedSet.sync_after <= now))
-                    ).order_by(OwnedSet.updated_at, OwnedSet.id).limit(1)
+                variant = session.scalar(select(OwnedSetVariant).where(
+                    OwnedSetVariant.catalog_status.in_(("pending", "failed")),
+                    OwnedSetVariant.sync_after.is_not(None),
+                    OwnedSetVariant.sync_after <= now,
+                ).order_by(OwnedSetVariant.owned_set_id, OwnedSetVariant.number).limit(1))
+                variant_key = (
+                    (variant.owned_set_id, variant.number) if variant else None
                 )
-                target_id = target.id if target else None
-            if not target_id:
+                target_id = None
+                if variant_key is None:
+                    target = session.scalar(
+                        select(OwnedSet).where(
+                            ((OwnedSet.catalog_status == "pending")
+                             & (OwnedSet.sync_after.is_not(None))
+                             & (OwnedSet.sync_after <= now))
+                            | ((OwnedSet.catalog_status == "unresolved")
+                               & (OwnedSet.variant_candidates.is_(None))
+                               & (OwnedSet.sync_after.is_not(None))
+                               & (OwnedSet.sync_after <= now))
+                            | ((OwnedSet.catalog_status == "failed")
+                               & (OwnedSet.sync_after.is_not(None))
+                               & (OwnedSet.sync_after <= now))
+                        ).order_by(OwnedSet.updated_at, OwnedSet.id).limit(1)
+                    )
+                    target_id = target.id if target else None
+            if not target_id and not variant_key:
                 await asyncio.sleep(3)
                 continue
             try:
-                await sync_one_set(target_id)
+                if variant_key:
+                    await sync_one_variant(*variant_key)
+                else:
+                    await sync_one_set(target_id)
             except HTTPException as exc:
                 retry_header = exc.headers.get("Retry-After") if exc.headers else None
                 retry_seconds = 30
                 if retry_header and retry_header.isdigit():
                     retry_seconds = min(3600, max(2, int(retry_header)))
                 with Session(engine) as session, session.begin():
-                    target = session.get(OwnedSet, target_id)
+                    target = (
+                        session.get(OwnedSetVariant, variant_key) if variant_key
+                        else session.get(OwnedSet, target_id)
+                    )
                     if target:
                         target.sync_attempts += 1
                         target.catalog_status = "failed"
@@ -572,10 +874,16 @@ def create_app(
                             ).isoformat()
                         else:
                             target.sync_after = None
+                        if variant_key:
+                            session.flush()
+                            refresh_variant_group_status(session, variant_key[0])
             except Exception:
                 # Keep the worker alive, without logging private set numbers or secrets.
                 with Session(engine) as session, session.begin():
-                    target = session.get(OwnedSet, target_id)
+                    target = (
+                        session.get(OwnedSetVariant, variant_key) if variant_key
+                        else session.get(OwnedSet, target_id)
+                    )
                     if target:
                         target.catalog_status = "failed"
                         target.sync_error = "sync_unexpected_error"
@@ -583,6 +891,9 @@ def create_app(
                         target.sync_after = (
                             datetime.now(UTC) + timedelta(seconds=60)
                         ).isoformat() if target.sync_attempts < 5 else None
+                        if variant_key:
+                            session.flush()
+                            refresh_variant_group_status(session, variant_key[0])
             await asyncio.sleep(0.1)
 
     @app.get("/api/v1/catalog/search", response_model=CatalogPage)

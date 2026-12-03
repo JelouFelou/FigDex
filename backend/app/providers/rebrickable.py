@@ -15,6 +15,13 @@ from app.providers.contracts import CatalogFigure, CatalogPage, ProviderError
 BASE_URL = "https://rebrickable.com/api/v3/lego/"
 
 
+def is_complete_series_bundle(name: object) -> bool:
+    """Rebrickable also lists a whole collectible series as a single set."""
+    return isinstance(name, str) and bool(
+        re.search(r"\bcomplete\s*[-–—]\s*all\s+sets\b", name, re.IGNORECASE)
+    )
+
+
 def catalog_image_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -112,6 +119,12 @@ class RebrickableProvider:
         return await self._page(f"sets/{set_number}/minifigs/", page)
 
     async def find_set_variants(self, base_number: str, page: int = 1) -> tuple[list[str], bool]:
+        rows, has_next = await self.find_set_variant_details(base_number, page)
+        return [row["number"] for row in rows], has_next
+
+    async def find_set_variant_details(
+        self, base_number: str, page: int = 1
+    ) -> tuple[list[dict], bool]:
         if not re.fullmatch(r"[0-9]{2,10}", base_number) or not 1 <= page <= 10:
             raise ProviderError("invalid_set_number")
         data = await self._get(
@@ -119,10 +132,21 @@ class RebrickableProvider:
         )
         try:
             matches = [
-                item["set_num"] for item in data["results"]
+                {
+                    "number": item["set_num"],
+                    "name": item.get("name") if isinstance(item.get("name"), str) else None,
+                    "year": item.get("year") if isinstance(item.get("year"), int) else None,
+                    "num_parts": (
+                        item.get("num_parts") if isinstance(item.get("num_parts"), int)
+                        else None
+                    ),
+                    "image_url": catalog_image_url(item.get("set_img_url")),
+                }
+                for item in data["results"]
                 if isinstance(item, dict)
                 and isinstance(item.get("set_num"), str)
                 and re.fullmatch(rf"{base_number}-[1-9][0-9]{{0,3}}", item["set_num"])
+                and not is_complete_series_bundle(item.get("name"))
             ]
             return matches, bool(data.get("next"))
         except (KeyError, TypeError, AttributeError) as exc:

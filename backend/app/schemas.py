@@ -40,6 +40,18 @@ class SetVariantSelection(BaseModel):
     canonical_number: str = Field(pattern=r"^[0-9]{2,10}-[1-9][0-9]{0,3}$", max_length=15)
 
 
+class SelectedSetVariant(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: str = Field(pattern=r"^[0-9]{2,10}-[1-9][0-9]{0,3}$", max_length=15)
+    quantity: int = Field(ge=1, le=10000, strict=True)
+
+
+class SetVariantSelectionList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    variants: list[SelectedSetVariant] = Field(min_length=1, max_length=100)
+
+
 class AddItem(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 

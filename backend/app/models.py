@@ -1,7 +1,14 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -84,6 +91,47 @@ class SetFigure(Base):
     owned_set_id: Mapped[str] = mapped_column(
         ForeignKey("owned_sets.id", ondelete="CASCADE"), primary_key=True
     )
+    external_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    image_url: Mapped[str | None] = mapped_column(String(500))
+    quantity: Mapped[int]
+
+
+class OwnedSetVariant(Base):
+    __tablename__ = "owned_set_variants"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="positive_owned_set_variant_quantity"),
+        CheckConstraint(
+            "catalog_status IN ('pending','ready','no_minifigs','failed')",
+            name="valid_owned_set_variant_status",
+        ),
+    )
+
+    owned_set_id: Mapped[str] = mapped_column(
+        ForeignKey("owned_sets.id", ondelete="CASCADE"), primary_key=True
+    )
+    number: Mapped[str] = mapped_column(String(15), primary_key=True)
+    quantity: Mapped[int]
+    catalog_status: Mapped[str] = mapped_column(String(20))
+    sync_page: Mapped[int] = mapped_column(default=1)
+    sync_attempts: Mapped[int] = mapped_column(default=0)
+    sync_after: Mapped[str | None] = mapped_column(String)
+    sync_error: Mapped[str | None] = mapped_column(String(60))
+
+
+class SetVariantFigure(Base):
+    __tablename__ = "set_variant_figures"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owned_set_id", "variant_number"],
+            ["owned_set_variants.owned_set_id", "owned_set_variants.number"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("quantity > 0", name="positive_set_variant_figure_quantity"),
+    )
+
+    owned_set_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    variant_number: Mapped[str] = mapped_column(String(15), primary_key=True)
     external_id: Mapped[str] = mapped_column(String(50), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     image_url: Mapped[str | None] = mapped_column(String(500))
