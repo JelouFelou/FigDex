@@ -16,6 +16,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
     ]
     rebrickable_api_key: SecretStr = SecretStr("")
+    catalog_auto_sync: bool = True
 
     @property
     def database_url(self) -> str:

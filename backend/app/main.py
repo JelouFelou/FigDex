@@ -1,10 +1,14 @@
 import asyncio
 import hashlib
+import io
 import json
+import re
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -13,12 +17,20 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import func, select, text
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy import case, exists, func, select, text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.catalog_index import CatalogImportError, open_index
+from app.catalog_index import figures as indexed_figures
+from app.catalog_index import search as indexed_search
+from app.catalog_index import themes as indexed_themes
+from app.catalog_sync import due as catalog_sync_due
+from app.catalog_sync import status as catalog_sync_status
+from app.catalog_sync import sync as sync_catalog_exports
 from app.config import Settings
 from app.database import make_engine
 from app.media import MAX_UPLOAD_BYTES, media_path, persist_image, prepare_image
@@ -79,6 +91,10 @@ def create_app(
     settings = settings or Settings()
     engine = make_engine(settings.database_url)
     catalog_lock = asyncio.Lock()
+    catalog_sync_event = asyncio.Event()
+    catalog_sync_running = False
+    catalog_image_limit = asyncio.Semaphore(4)
+    catalog_image_cache: OrderedDict[str, bytes] = OrderedDict()
     last_provider_call = 0.0
 
     @asynccontextmanager
@@ -89,8 +105,11 @@ def create_app(
             if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0012":
                 raise RuntimeError("Run alembic upgrade head before starting FigDex")
         sync_task = None
+        index_task = None
         if settings.rebrickable_api_key.get_secret_value() or provider is not None:
             sync_task = asyncio.create_task(sync_sets_worker())
+        if settings.catalog_auto_sync:
+            index_task = asyncio.create_task(catalog_index_worker())
         try:
             yield
         finally:
@@ -100,9 +119,31 @@ def create_app(
                     await sync_task
                 except asyncio.CancelledError:
                     pass
+            if index_task:
+                index_task.cancel()
+                try:
+                    await index_task
+                except asyncio.CancelledError:
+                    pass
         engine.dispose()
 
     app = FastAPI(title="FigDex", version="0.1.0", lifespan=lifespan)
+
+    async def catalog_index_worker():
+        nonlocal catalog_sync_running
+        while True:
+            if catalog_sync_due(settings.data_dir) or catalog_sync_event.is_set():
+                force = catalog_sync_event.is_set()
+                catalog_sync_event.clear()
+                catalog_sync_running = True
+                try:
+                    await asyncio.to_thread(sync_catalog_exports, settings.data_dir, force=force)
+                finally:
+                    catalog_sync_running = False
+            try:
+                await asyncio.wait_for(catalog_sync_event.wait(), timeout=60)
+            except TimeoutError:
+                pass
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
     @app.middleware("http")
@@ -120,7 +161,11 @@ def create_app(
                 )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = (
+            "private, max-age=86400" if request.url.path.startswith(
+                "/api/v1/catalog/index/images/"
+            ) else "no-store"
+        )
         return response
 
     @app.exception_handler(HTTPException)
@@ -144,6 +189,239 @@ def create_app(
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return {"status": "ok", "app": "FigDex", "version": "0.1.0"}
+
+    @app.get("/api/v1/catalog/index/status")
+    def catalog_index_status():
+        sync_state = {**catalog_sync_status(settings.data_dir), "syncing": catalog_sync_running}
+        try:
+            with open_index(settings.data_dir) as db:
+                if db is None:
+                    return {**sync_state, "figures": 0, "themes": 0}
+                return {
+                    **sync_state, "ready": True,
+                    "figures": db.execute("SELECT COUNT(*) FROM figures").fetchone()[0],
+                    "themes": db.execute("SELECT COUNT(*) FROM themes").fetchone()[0],
+                }
+        except CatalogImportError:
+            return {**sync_state, "ready": False, "figures": 0, "themes": 0}
+
+    @app.post("/api/v1/catalog/index/sync")
+    def request_catalog_index_sync():
+        if not settings.catalog_auto_sync:
+            raise HTTPException(503, "catalog_sync_disabled")
+        catalog_sync_event.set()
+        return {"queued": True}
+
+    def optimize_catalog_image(data: bytes) -> bytes:
+        with Image.open(io.BytesIO(data)) as original:
+            if original.width * original.height > 12_000_000:
+                raise ValueError("image_dimensions_too_large")
+            image = ImageOps.exif_transpose(original)
+            image.thumbnail((900, 900))
+            if image.mode not in {"RGB", "RGBA"}:
+                image = image.convert("RGB")
+            output = io.BytesIO()
+            image.save(output, format="WEBP", quality=82, method=4)
+            return output.getvalue()
+
+    @app.get("/api/v1/catalog/index/images/{external_id}")
+    async def catalog_index_image(external_id: str):
+        if not external_id.startswith("fig-") or not external_id[4:].isdigit():
+            raise HTTPException(404, "image_not_found")
+        if external_id in catalog_image_cache:
+            catalog_image_cache.move_to_end(external_id)
+            return Response(catalog_image_cache[external_id], media_type="image/webp")
+        with open_index(settings.data_dir) as db:
+            row = db.execute(
+                "SELECT image_url FROM figures WHERE fig_num=?", (external_id,)
+            ).fetchone() if db else None
+        if row is None or not row[0]:
+            raise HTTPException(404, "image_not_found")
+        async with catalog_image_limit:
+            try:
+                async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+                    async with client.stream("GET", row[0]) as source:
+                        source.raise_for_status()
+                        if source.headers.get("content-type", "").split(";")[0] not in {
+                            "image/jpeg", "image/png", "image/webp",
+                        }:
+                            raise ValueError("unsupported_image_type")
+                        data = bytearray()
+                        async for chunk in source.aiter_bytes():
+                            data.extend(chunk)
+                            if len(data) > 4_000_000:
+                                raise ValueError("image_too_large")
+                optimized = await run_in_threadpool(optimize_catalog_image, bytes(data))
+            except (httpx.HTTPError, OSError, ValueError, UnidentifiedImageError) as exc:
+                raise HTTPException(502, "catalog_image_unavailable") from exc
+            catalog_image_cache[external_id] = optimized
+            if len(catalog_image_cache) > 128:
+                catalog_image_cache.popitem(last=False)
+            return Response(optimized, media_type="image/webp")
+
+    @app.get("/api/v1/catalog/index/themes")
+    def catalog_index_themes():
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                raise HTTPException(503, "catalog_index_missing")
+            items = indexed_themes(db)
+            with Session(engine) as session:
+                owned = session.execute(
+                    select(FigureSource.external_id, CollectionItem.origin)
+                    .join(CollectionItem, CollectionItem.figure_id == FigureSource.figure_id)
+                    .where(FigureSource.provider == "rebrickable", CollectionItem.quantity > 0)
+                ).all()
+            by_figure: dict[str, set[str]] = {}
+            for external_id, origin in owned:
+                by_figure.setdefault(external_id, set()).add(origin)
+            by_theme: dict[int, dict[str, int]] = {}
+            external_ids = list(by_figure)
+            for offset in range(0, len(external_ids), 500):
+                chunk = external_ids[offset:offset+500]
+                placeholders = ",".join("?" for _ in chunk)
+                theme_query = (
+                    "SELECT theme_id, fig_num FROM figure_themes "
+                    f"WHERE fig_num IN ({placeholders})"
+                )
+                for theme_id, external_id in db.execute(
+                    theme_query, chunk,
+                ):
+                    counts = by_theme.setdefault(theme_id, {"original": 0, "replica": 0})
+                    origins = by_figure[external_id]
+                    if "lego" in origins:
+                        counts["original"] += 1
+                    elif "replica" in origins:
+                        counts["replica"] += 1
+            return {"items": [
+                {**item, "owned_original": by_theme.get(item["id"], {}).get("original", 0),
+                 "owned_replica": by_theme.get(item["id"], {}).get("replica", 0)}
+                for item in items
+            ]}
+
+    @app.get("/api/v1/catalog/index/figures")
+    def catalog_index_figures(
+        page: int = Query(1, ge=1), page_size: int = Query(48, ge=1, le=100),
+        theme_id: int | None = Query(None, ge=1),
+    ):
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                raise HTTPException(503, "catalog_index_missing")
+            result = indexed_figures(db, page, page_size, theme_id)
+            return {**result, "items": [
+                {"provider": "rebrickable", "external_id": item["fig_num"],
+                 "name": item["name"], "image_url": (
+                     f"/api/v1/catalog/index/images/{item['fig_num']}"
+                     if item["image_url"] else None
+                 ),
+                 "num_parts": item["num_parts"]}
+                for item in result["items"]
+            ]}
+
+    @app.get("/api/v1/catalog/index/search")
+    def catalog_index_search(
+        q: str = Query(min_length=1, max_length=100),
+        page: int = Query(1, ge=1), page_size: int = Query(48, ge=1, le=100),
+        theme_id: int | None = Query(None, ge=1),
+    ):
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                raise HTTPException(503, "catalog_index_missing")
+            result = indexed_search(db, q, page, page_size, theme_id)
+            return {**result, "items": [
+                {"provider": "rebrickable", "external_id": item["fig_num"],
+                 "name": item["name"], "image_url": (
+                     f"/api/v1/catalog/index/images/{item['fig_num']}"
+                     if item["image_url"] else None
+                 ),
+                 "num_parts": item["num_parts"]}
+                for item in result["items"]
+            ]}
+
+    @app.get("/api/v1/catalog/index/bookmarks")
+    def catalog_index_bookmarks(
+        q: str = Query("", max_length=100), page: int = Query(1, ge=1),
+        page_size: int = Query(48, ge=1, le=100),
+    ):
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                raise HTTPException(503, "catalog_index_missing")
+            with Session(engine) as session:
+                external_ids = list(dict.fromkeys(session.scalars(
+                    select(FigureSource.external_id)
+                    .join(WishlistItem, WishlistItem.figure_id == FigureSource.figure_id)
+                    .where(FigureSource.provider == "rebrickable")
+                ).all()))
+            items = []
+            tokens = re.findall(r"[^\W_]+", q.casefold(), flags=re.UNICODE)
+            match = " AND ".join(f'"{token}"*' for token in tokens[:12])
+            if q.strip() and not match:
+                return {"items": [], "total": 0, "next_page": None}
+            for offset in range(0, len(external_ids), 500):
+                chunk = external_ids[offset:offset+500]
+                placeholders = ",".join("?" for _ in chunk)
+                query = "SELECT f.fig_num, f.name, f.image_url, f.num_parts FROM figures AS f "
+                if match:
+                    query += "JOIN figure_search ON figure_search.fig_num=f.fig_num "
+                    query += "WHERE figure_search MATCH ? AND "
+                    params = (match, *chunk)
+                else:
+                    query += "WHERE "
+                    params = tuple(chunk)
+                query += f"f.fig_num IN ({placeholders})"
+                for row in db.execute(
+                    query, params,
+                ):
+                    items.append({
+                        "provider": "rebrickable", "external_id": row["fig_num"],
+                        "name": row["name"], "num_parts": row["num_parts"],
+                        "image_url": (
+                            f"/api/v1/catalog/index/images/{row['fig_num']}"
+                            if row["image_url"] else None
+                        ),
+                    })
+            items.sort(key=lambda item: (item["name"].casefold(), item["external_id"]))
+            total = len(items)
+            return {"items": items[(page-1)*page_size:page*page_size], "total": total,
+                    "next_page": page+1 if page*page_size < total else None}
+
+    @app.put("/api/v1/catalog/bookmarks/{external_id}")
+    def add_catalog_bookmark(external_id: str):
+        with open_index(settings.data_dir) as db:
+            row = db.execute(
+                "SELECT name, image_url FROM figures WHERE fig_num=?", (external_id,)
+            ).fetchone() if db else None
+        if row is None:
+            raise HTTPException(404, "figure_not_found")
+        figure_id = str(uuid5(NAMESPACE_URL, f"figdex:rebrickable:{external_id}"))
+        with Session(engine) as session, session.begin():
+            if session.get(Figure, figure_id) is None:
+                session.add(Figure(id=figure_id, name=row["name"]))
+            if session.get(FigureSource, figure_id) is None:
+                session.add(FigureSource(
+                    figure_id=figure_id, provider="rebrickable",
+                    external_id=external_id, image_url=row["image_url"],
+                ))
+            existing = session.scalar(select(WishlistItem.id).where(
+                WishlistItem.figure_id == figure_id
+            ))
+            if existing is None:
+                session.add(WishlistItem(
+                    figure_id=figure_id, desired_origin=None,
+                    quantity_remaining=1, priority=2,
+                ))
+        return {"wishlisted": True}
+
+    @app.delete("/api/v1/catalog/bookmarks/{external_id}")
+    def remove_catalog_bookmark(external_id: str):
+        if not external_id.startswith("fig-") or not external_id[4:].isdigit():
+            raise HTTPException(404, "figure_not_found")
+        figure_id = str(uuid5(NAMESPACE_URL, f"figdex:rebrickable:{external_id}"))
+        with Session(engine) as session, session.begin():
+            for entry in session.scalars(select(WishlistItem).where(
+                WishlistItem.figure_id == figure_id
+            )):
+                session.delete(entry)
+        return {"wishlisted": False}
 
     def set_view(item: OwnedSet) -> dict:
         return {
@@ -664,6 +942,7 @@ def create_app(
                         notes=f"LEGO set {row['set_number']}",
                     )
                     session.add(item)
+                    clear_bookmarks_for_original(session, figure_id)
                     session.flush()
                     item_id = item.id
                     counts["added_copies"] += quantity
@@ -970,6 +1249,26 @@ def create_app(
                 else None,
             ) from exc
 
+    async def resolve_catalog_figure(external_id: str):
+        with open_index(settings.data_dir) as db:
+            if db is not None:
+                row = db.execute(
+                    "SELECT name, image_url FROM figures WHERE fig_num=?", (external_id,)
+                ).fetchone()
+                if row is not None:
+                    return SimpleNamespace(
+                        stable_source_id=str(uuid5(
+                            NAMESPACE_URL, f"figdex:rebrickable:{external_id}"
+                        )), name=row["name"], image_url=row["image_url"],
+                    )
+        return await catalog_request(lambda live: live.get_figure(external_id))
+
+    def clear_bookmarks_for_original(session: Session, figure_id: str) -> None:
+        for entry in session.scalars(select(WishlistItem).where(
+            WishlistItem.figure_id == figure_id
+        )):
+            session.delete(entry)
+
     async def sync_one_set(set_id: str):
         with Session(engine) as session:
             owned = session.get(OwnedSet, set_id)
@@ -1238,7 +1537,7 @@ def create_app(
                 if previous.request_hash != digest:
                     raise HTTPException(409, "idempotency_conflict")
                 return ItemCreated.model_validate_json(previous.response_json)
-        catalog_figure = await catalog_request(lambda live: live.get_figure(external_id))
+        catalog_figure = await resolve_catalog_figure(external_id)
         with Session(engine) as session:
             session.execute(text("BEGIN IMMEDIATE"))
             previous = session.get(Mutation, str(idempotency_key))
@@ -1267,6 +1566,8 @@ def create_app(
                 notes=payload.notes,
             )
             session.add(item)
+            if payload.origin == "lego":
+                clear_bookmarks_for_original(session, figure.id)
             session.flush()
             result = ItemCreated(item_id=item.id, figure_id=figure.id)
             session.add(Mutation(
@@ -1297,7 +1598,7 @@ def create_app(
                 if previous.request_hash != digest:
                     raise HTTPException(409, "idempotency_conflict")
                 return WishlistEntry.model_validate_json(previous.response_json)
-        catalog_figure = await catalog_request(lambda live: live.get_figure(external_id))
+        catalog_figure = await resolve_catalog_figure(external_id)
         with Session(engine) as session:
             session.execute(text("BEGIN IMMEDIATE"))
             previous = session.get(Mutation, str(idempotency_key))
@@ -1472,6 +1773,92 @@ def create_app(
             ).all()
             return {"themes": themes}
 
+    @app.get("/api/v1/collection/variants")
+    def collection_variants(
+        q: str = Query(default="", max_length=200),
+        favorites_only: bool = False,
+        origin: Literal["lego", "replica", "third_party"] | None = None,
+        theme: str = Query(default="", max_length=120),
+        sort: Literal["name", "quantity"] = "name",
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=48, ge=1, le=100),
+    ):
+        """One card per variant, keeping all physical origins in its counts."""
+        favorite = exists(select(Favorite.figure_id).where(
+            Favorite.figure_id == Figure.id
+        ))
+        grouped = select(
+            Figure.id.label("figure_id"), Figure.name, Figure.theme,
+            func.sum(CollectionItem.quantity).label("quantity"),
+            func.sum(case((CollectionItem.origin == "lego", CollectionItem.quantity), else_=0))
+            .label("lego"),
+            func.sum(case((CollectionItem.origin == "replica", CollectionItem.quantity), else_=0))
+            .label("replica"),
+            func.sum(case(
+                (CollectionItem.origin == "third_party", CollectionItem.quantity), else_=0,
+            ))
+            .label("third_party"),
+            func.sum(case(
+                (CollectionItem.condition == "damaged", CollectionItem.quantity), else_=0,
+            ))
+            .label("damaged"),
+            favorite.label("favorite"),
+        ).join(CollectionItem, CollectionItem.figure_id == Figure.id).group_by(Figure.id)
+        if q.strip():
+            grouped = grouped.where(Figure.name.icontains(q.strip(), autoescape=True))
+        if theme:
+            grouped = grouped.where(Figure.theme == theme)
+        if favorites_only:
+            grouped = grouped.where(favorite)
+        if origin:
+            grouped = grouped.having(func.sum(case(
+                (CollectionItem.origin == origin, CollectionItem.quantity), else_=0,
+            )) > 0)
+        grouped = grouped.subquery()
+        order = [grouped.c.favorite.desc()]
+        if sort == "quantity":
+            order.append(grouped.c.quantity.desc())
+        order.extend((func.lower(grouped.c.name), grouped.c.figure_id))
+        with Session(engine) as session:
+            total = session.scalar(select(func.count()).select_from(grouped)) or 0
+            rows = session.execute(select(grouped).order_by(*order).offset(
+                (page - 1) * page_size
+            ).limit(page_size)).mappings().all()
+            ids = [row["figure_id"] for row in rows]
+            sources = {source.figure_id: source for source in session.scalars(
+                select(FigureSource).where(FigureSource.figure_id.in_(ids))
+            )} if ids else {}
+            photos = {(photo.figure_id, photo.origin): photo.media_id for photo in session.scalars(
+                select(FigurePhoto).where(FigurePhoto.figure_id.in_(ids))
+            )} if ids else {}
+            items = []
+            for row in rows:
+                figure_id = row["figure_id"]
+                preferred = next((
+                    photos[(figure_id, source)] for source in ("lego", "third_party", "replica")
+                    if (figure_id, source) in photos
+                ), None)
+                items.append({
+                    **dict(row),
+                    "origin": (
+                        "lego" if row["lego"] else "third_party"
+                        if row["third_party"] else "replica"
+                    ),
+                    "image_url": (
+                        f"/api/v1/media/{preferred}/256" if preferred else
+                        f"/api/v1/catalog/index/images/{sources[figure_id].external_id}"
+                        if figure_id in sources and sources[figure_id].provider == "rebrickable"
+                        and sources[figure_id].image_url else
+                        sources[figure_id].image_url if figure_id in sources else None
+                    ),
+                    "catalogued": figure_id in sources,
+                    "image_is_reference": preferred is None and bool(
+                        sources[figure_id].image_url if figure_id in sources else None
+                    )
+                    and not row["lego"],
+                })
+            return {"items": items, "total": total, "page": page, "page_size": page_size}
+
     @app.post("/api/v1/collection", response_model=ItemCreated, status_code=201)
     def add_item(payload: AddItem, idempotency_key: Annotated[UUID, Header()]):
         request_hash = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
@@ -1501,6 +1888,8 @@ def create_app(
                 notes=payload.notes or None,
             )
             session.add(item)
+            if payload.origin == "lego":
+                clear_bookmarks_for_original(session, figure.id)
             session.flush()
             result = ItemCreated(item_id=item.id, figure_id=figure.id)
             session.add(
@@ -1738,6 +2127,30 @@ def create_app(
             action.used_at = datetime.now(UTC).isoformat()
             session.commit()
             return Batch.model_validate(item, from_attributes=True)
+
+    @app.put("/api/v1/favorites/{figure_id}")
+    def set_variant_favorite(figure_id: UUID):
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            origins = session.scalars(select(CollectionItem.origin).where(
+                CollectionItem.figure_id == str(figure_id)
+            ).distinct()).all()
+            if not origins:
+                raise HTTPException(404, "collection_variant_not_found")
+            for origin in origins:
+                if session.get(Favorite, (str(figure_id), origin)) is None:
+                    session.add(Favorite(figure_id=str(figure_id), origin=origin))
+            session.commit()
+        return {"favorite": True}
+
+    @app.delete("/api/v1/favorites/{figure_id}")
+    def unset_variant_favorite(figure_id: UUID):
+        with Session(engine) as session, session.begin():
+            for favorite in session.scalars(select(Favorite).where(
+                Favorite.figure_id == str(figure_id)
+            )).all():
+                session.delete(favorite)
+        return {"favorite": False}
 
     @app.put("/api/v1/favorites/{figure_id}/{origin}")
     def set_favorite(figure_id: UUID, origin: Origin):

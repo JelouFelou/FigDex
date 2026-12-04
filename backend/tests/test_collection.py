@@ -48,6 +48,34 @@ def test_original_replica_and_duplicates(client):
     }
 
 
+def test_variant_gallery_combines_origins_without_losing_copies(client):
+    original = add(client, {
+        "name": "Jay ZX", "origin": "lego", "condition": "used", "quantity": 2,
+    })
+    figure_id = original.json()["figure_id"]
+    add(client, {"figure_id": figure_id, "origin": "replica", "condition": "used"})
+    add(client, {"figure_id": figure_id, "origin": "lego", "condition": "damaged"})
+    page = client.get("/api/v1/collection/variants").json()
+    assert page["total"] == 1
+    card = page["items"][0]
+    assert card["figure_id"] == figure_id
+    assert {key: card[key] for key in (
+        "quantity", "lego", "replica", "third_party", "damaged"
+    )} == {"quantity": 4, "lego": 3, "replica": 1, "third_party": 0, "damaged": 1}
+    replica_filter = client.get("/api/v1/collection/variants?origin=replica").json()
+    assert replica_filter["total"] == 1
+    assert replica_filter["items"][0]["quantity"] == 4
+    assert client.put(
+        f"/api/v1/favorites/{figure_id}", headers={"X-FigDex-Request": "1"}
+    ).status_code == 200
+    assert client.get("/api/v1/collection/variants?favorites_only=true").json()["total"] == 1
+    assert client.delete(
+        f"/api/v1/favorites/{figure_id}", headers={"X-FigDex-Request": "1"}
+    ).status_code == 200
+    assert client.get("/api/v1/collection/variants?favorites_only=true").json()["total"] == 0
+    assert client.get("/api/v1/statistics").json()["copies"] == 4
+
+
 def test_concurrent_retry_is_atomic(client):
     key = str(uuid4())
     payload = {"name": "Wilkołak", "origin": "third_party", "condition": "used"}

@@ -182,7 +182,9 @@ def test_import_undo_survives_app_restart(client, data_dir):
     seed_set(data_dir)
     preview = client.get("/api/v1/sets/figures/import/preview").json()
     result = commit(client, preview, decisions(preview)).json()
-    with TestClient(create_app(Settings(data_dir=data_dir)), base_url="http://localhost") as restarted:
+    with TestClient(
+        create_app(Settings(data_dir=data_dir)), base_url="http://localhost"
+    ) as restarted:
         assert restarted.get("/api/v1/statistics").json()["copies"] == 4
         response = restarted.post(
             f"/api/v1/sets/figures/import/{result['undo_id']}/undo",

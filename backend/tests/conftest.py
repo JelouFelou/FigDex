@@ -12,6 +12,7 @@ from app.main import create_app
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("FIGDEX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("FIGDEX_CATALOG_AUTO_SYNC", "false")
     command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
     return tmp_path
 

@@ -1,5 +1,7 @@
 # FigDex
 
+> **Uwaga (4 grudnia 2026):** obowiązującą specyfikacją jest ignorowany przez Git plik `Docs/PRODUCT_REDESIGN.md`, a aktualny stan prac opisuje `Docs/CURRENT_DIRECTION.md`. Poniższa lista funkcji pochodzi z poprzedniej koncepcji i jest w trakcie aktualizacji. Pełny katalog Rebrickable pobiera się teraz automatycznie z oficjalnych CSV.GZ do trwałego wolumenu Dockera; nie wymaga ręcznego pobierania plików ani klucza API do samego indeksu. Zdjęcia są pobierane przez backend na żądanie. Kolekcja pokazuje jedną kartę na wariant, a główna nawigacja ma Kolekcję i Katalog. Dane historyczne pozostają w bazie.
+
 Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, interfejs PL/EN, bez logowania. Aktualna wizja produktu jest w lokalnym `Docs/FINAL_VISION.md`; stan wdrożenia i luki w `Docs/IMPLEMENTATION_STATUS.md`.
 
 ## Co już działa
