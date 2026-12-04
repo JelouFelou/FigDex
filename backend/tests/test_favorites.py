@@ -40,6 +40,52 @@ def test_favorite_requires_owned_group(client):
     assert client.put(f"/api/v1/favorites/{figure}/replica", headers=HEADERS).status_code == 404
 
 
+def test_favorites_appear_before_other_collection_cards(client):
+    add(client, {"name": "Ahsoka", "origin": "lego", "condition": "used"})
+    favorite = add(client, {"name": "Zane", "origin": "lego", "condition": "used"}).json()[
+        "figure_id"
+    ]
+    client.put(f"/api/v1/favorites/{favorite}/lego", headers=HEADERS)
+    cards = client.get("/api/v1/collection?page_size=1").json()["items"]
+    assert [card["name"] for card in cards] == ["Zane"]
+
+
+def test_collection_origin_filter_and_quantity_sort(client):
+    add(client, {"name": "Ahsoka", "origin": "lego", "condition": "used", "quantity": 1})
+    add(client, {"name": "Zane", "origin": "lego", "condition": "used", "quantity": 3})
+    add(client, {"name": "Replica", "origin": "replica", "condition": "used"})
+    filtered = client.get("/api/v1/collection?origin=lego&sort=quantity").json()
+    assert filtered["total"] == 2
+    assert [card["name"] for card in filtered["items"]] == ["Zane", "Ahsoka"]
+    assert client.get("/api/v1/collection?origin=unknown").status_code == 422
+
+
+def test_collection_filters_use_local_batch_metadata(client):
+    jay = add(client, {
+        "name": "Jay", "theme": "Ninjago", "origin": "lego",
+        "condition": "used", "completeness": "complete", "quantity": 2,
+    }).json()["figure_id"]
+    add(client, {
+        "figure_id": jay, "origin": "lego", "condition": "new",
+        "completeness": "incomplete", "quantity": 1,
+    })
+    add(client, {
+        "name": "Ahsoka", "theme": "Star Wars", "origin": "lego",
+        "condition": "new", "completeness": "complete",
+    })
+    assert client.get("/api/v1/collection/filters").json()["themes"] == [
+        "Ninjago", "Star Wars"
+    ]
+    cards = client.get("/api/v1/collection?theme=Ninjago").json()["items"]
+    assert [(card["name"], card["quantity"]) for card in cards] == [("Jay", 3)]
+    selected = client.get(
+        "/api/v1/collection?theme=Ninjago&condition=used&completeness=complete"
+    ).json()["items"]
+    assert [(card["name"], card["quantity"]) for card in selected] == [("Jay", 2)]
+    assert client.get("/api/v1/collection?completeness=unknown").json()["total"] == 0
+    assert client.get("/api/v1/collection?condition=missing").status_code == 422
+
+
 def test_moving_last_batch_removes_old_origin_favorite(client):
     figure = add(client, {"name": "Kai", "origin": "lego", "condition": "used"}).json()["figure_id"]
     client.put(f"/api/v1/favorites/{figure}/lego", headers=HEADERS)

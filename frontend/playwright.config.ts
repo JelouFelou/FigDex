@@ -13,6 +13,7 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:5174',
     viewport: { width: 1440, height: 1000 },
     trace: 'retain-on-failure',
+    channel: process.env.FIGDEX_TEST_CHROME ? 'chrome' : undefined,
   },
   webServer: [
     {

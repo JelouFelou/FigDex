@@ -9,6 +9,8 @@ type SetFiguresPage = { set: SetEntry; items: SetFigure[]; total: number; page: 
 type VariantDetail = { number: string; name: string | null; year: number | null; num_parts: number | null; image_url: string | null };
 type PreviewRow = { index: number; number: string; name: string | null; quantity: number; status: string; existing: SetEntry | null; selected?: boolean; action?: 'add' | 'keep' | 'replace' };
 type Kind = 'lego_builder_json' | 'csv' | 'list';
+type FigureImportRow = { set_number: string; set_name: string | null; external_id: string; name: string; image_url: string | null; expected: number; imported: number; remaining: number; existing: { item_id: string; available: number }[] };
+type FigureImportPreview = { rows: FigureImportRow[]; ready_sets: number; unresolved_sets: number; fingerprint: string };
 
 function VariantPicker({ item, details, failed, selected, pl, onToggle, onQuantity, onSave }: {
   item: SetEntry; details: VariantDetail[] | null; failed: boolean;
@@ -62,6 +64,79 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
   const [variantDetails, setVariantDetails] = useState<VariantDetail[] | null>(null);
   const [variantError, setVariantError] = useState(false);
   const importKey = useRef(crypto.randomUUID());
+  const [figureImport, setFigureImport] = useState<FigureImportPreview | null>(null);
+  const figureDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [figureImportUndo, setFigureImportUndo] = useState<string | null>(null);
+  const [figureDecisions, setFigureDecisions] = useState<Record<string, string>>({});
+  const [figureQuantities, setFigureQuantities] = useState<Record<string, number>>({});
+  const [importCondition, setImportCondition] = useState<'new' | 'used' | 'damaged'>('used');
+  const [importCompleteness, setImportCompleteness] = useState<'complete' | 'incomplete' | 'unknown'>('complete');
+  const figureImportKey = useRef(crypto.randomUUID());
+
+  useEffect(() => {
+    if (figureImport && figureDetailsRef.current) {
+      figureDetailsRef.current.open = figureImport.rows.some(row => row.remaining > 0 && row.existing.length > 0);
+    }
+  }, [figureImport]);
+
+  function figureRowKey(row: FigureImportRow) { return `${row.set_number}:${row.external_id}`; }
+
+  async function previewFigures() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await api<FigureImportPreview>('sets/figures/import/preview');
+      setFigureImport(result);
+      setFigureDecisions(Object.fromEntries(result.rows.filter(row => row.remaining > 0).map(row => [
+        figureRowKey(row), row.existing.length ? 'undecided' : 'add',
+      ])));
+      setFigureQuantities(Object.fromEntries(result.rows.filter(row => row.remaining > 0).map(row => [figureRowKey(row), row.remaining])));
+      figureImportKey.current = crypto.randomUUID();
+    } catch { setError(pl ? 'Nie udało się przygotować podglądu figurek.' : 'Could not prepare figure preview.'); }
+    finally { setBusy(false); }
+  }
+
+  async function commitFigures() {
+    if (!figureImport) return;
+    const decisions = figureImport.rows.filter(row => row.remaining > 0).map(row => {
+      const value = figureDecisions[figureRowKey(row)] ?? 'skip';
+      return { set_number: row.set_number, external_id: row.external_id,
+        action: value.startsWith('link:') ? 'link' : value,
+        collection_item_id: value.startsWith('link:') ? value.slice(5) : null,
+        quantity: value === 'skip' ? null : figureQuantities[figureRowKey(row)],
+        condition: importCondition,
+        completeness: importCompleteness === 'unknown' ? null : importCompleteness };
+    });
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ added_copies: number; linked_copies: number; skipped_copies: number; undo_id: string }>('sets/figures/import/commit', {
+        method: 'POST', headers: { 'Idempotency-Key': figureImportKey.current },
+        body: JSON.stringify({ fingerprint: figureImport.fingerprint, decisions }),
+      });
+      setNotice(pl ? `Dodano ${result.added_copies} figurek, powiązano ${result.linked_copies} istniejących, pominięto ${result.skipped_copies}.` : `Added ${result.added_copies} figures, linked ${result.linked_copies} existing, skipped ${result.skipped_copies}.`);
+      setFigureImportUndo(result.undo_id);
+      setFigureImport(null); setRevision(value => value + 1);
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.code === 'set_import_preview_stale'
+        ? (pl ? 'Dane zmieniły się od podglądu. Odśwież go przed zatwierdzeniem.' : 'Data changed since preview. Refresh it before confirming.')
+        : (pl ? 'Nie udało się dodać figurek. Sprawdź wybory i spróbuj ponownie.' : 'Could not add figures. Review choices and retry.'));
+    } finally { setBusy(false); }
+  }
+
+  async function undoFigureImport() {
+    if (!figureImportUndo || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api(`sets/figures/import/${figureImportUndo}/undo`, { method: 'POST' });
+      setFigureImportUndo(null);
+      setNotice(pl ? 'Cofnięto import figurek. Możesz ponownie przejrzeć zestawy.' : 'Figure import undone. You can review the sets again.');
+      setRevision(value => value + 1);
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.code === 'set_import_changed'
+        ? (pl ? 'Nie można cofnąć importu, bo jedna z dodanych partii została już zmieniona.' : 'Cannot undo the import because an added batch has changed.')
+        : (pl ? 'Nie można już cofnąć tego importu.' : 'This import can no longer be undone.'));
+      setFigureImportUndo(null);
+    } finally { setBusy(false); }
+  }
 
   useEffect(() => {
     const abort = new AbortController();
@@ -74,9 +149,10 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
   useEffect(() => {
     const abort = new AbortController();
     api<{ total: number; items: SetEntry[] }>('sets/sync/needs-choice', { signal: abort.signal })
-      .then(value => { if (!abort.signal.aborted) setNeedsChoice(value); });
+      .then(value => { if (!abort.signal.aborted) setNeedsChoice(value); })
+      .catch(() => { if (!abort.signal.aborted) setError(pl ? 'Nie udało się pobrać wariantów zestawów.' : 'Could not load set variants.'); });
     return () => abort.abort();
-  }, [revision]);
+  }, [revision, pl]);
 
   useEffect(() => {
     if (!activeChoice) return;
@@ -92,7 +168,8 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
     let active = true;
     const refresh = () => {
       void api<{ total: number; counts: Record<string, number>; queued: number }>('sets/sync/status')
-        .then(value => { if (active) setSyncStatus(value); });
+        .then(value => { if (active) setSyncStatus(value); })
+        .catch(() => { if (active) setSyncStatus(null); });
     };
     refresh();
     const timer = window.setInterval(() => {
@@ -247,14 +324,34 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
     setExpandedSet(current => current === item.id ? null : item.id);
   }
 
+  const reviewRows = figureImport?.rows.filter(row => row.remaining > 0) ?? [];
+  const copiesToAdd = reviewRows.reduce((sum, row) => sum + (
+    figureDecisions[figureRowKey(row)] === 'add' ? figureQuantities[figureRowKey(row)] ?? row.remaining : 0
+  ), 0);
+  const copiesToLink = reviewRows.reduce((sum, row) => sum + (
+    figureDecisions[figureRowKey(row)]?.startsWith('link:') ? figureQuantities[figureRowKey(row)] ?? row.remaining : 0
+  ), 0);
+  const copiesToSkip = reviewRows.reduce((sum, row) => {
+    const decision = figureDecisions[figureRowKey(row)];
+    if (decision === 'skip') return sum + row.remaining;
+    if (decision === 'add' || decision?.startsWith('link:')) return sum + row.remaining - (figureQuantities[figureRowKey(row)] ?? row.remaining);
+    return sum;
+  }, 0);
+  const undecidedRows = reviewRows.filter(row => figureDecisions[figureRowKey(row)] === 'undecided').length;
+  const invalidFigureQuantity = reviewRows.some(row => {
+    const decision = figureDecisions[figureRowKey(row)];
+    const quantity = figureQuantities[figureRowKey(row)];
+    return decision !== 'skip' && decision !== 'undecided' && (!Number.isInteger(quantity) || quantity < 1 || quantity > Math.min(row.remaining, 10000));
+  });
+
   return <div className="sets-view">
-    <section className="settings-card sets-import"><div><h2>{pl ? 'Importuj zestawy' : 'Import sets'}</h2>
-      <p>{pl ? 'Wybierz plik LEGO Builder JSON lub CSV albo wklej numery, po jednym w wierszu. Po zatwierdzeniu nowe zestawy trafią do kolejki Rebrickable. Import nie dodaje figurek do kolekcji.' : 'Choose a LEGO Builder JSON or CSV file, or paste one set number per line. Saving new sets queues a Rebrickable lookup. Import does not add figures to your collection.'}</p>
+    <details className="settings-card sets-import"><summary><strong>{pl ? 'Importuj nowe zestawy' : 'Import new sets'}</strong><span>LEGO Builder JSON · CSV · {pl ? 'numery' : 'numbers'}</span></summary><div>
+      <p>{pl ? 'Wybierz plik LEGO Builder JSON lub CSV albo wklej numery, po jednym w wierszu. FigDex pobierze składy zestawów, a potem pokaże zbiorczy podgląd figurek przed dodaniem ich do kolekcji.' : 'Choose a LEGO Builder JSON or CSV file, or paste set numbers. FigDex fetches the set inventories and then shows a figure preview for approval before adding copies to your collection.'}</p>
       <div className="sets-controls"><label>{pl ? 'Format' : 'Format'}<select value={kind} onChange={event => { setKind(event.target.value as Kind); setRows(null); }}><option value="lego_builder_json">LEGO Builder JSON</option><option value="csv">CSV</option><option value="list">{pl ? 'Lista numerów' : 'Number list'}</option></select></label>
         <label>{pl ? 'Plik' : 'File'}<input type="file" accept={kind === 'lego_builder_json' ? '.json,application/json' : kind === 'csv' ? '.csv,text/csv' : '.txt,text/plain'} onChange={async event => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2 * 1024 * 1024) { setError(pl ? 'Plik jest za duży.' : 'File is too large.'); return; } setContent(await file.text()); setRows(null); }} /></label></div>
       <label>{pl ? 'Dane do importu' : 'Import data'}<textarea value={content} onChange={event => { setContent(event.target.value); setRows(null); }} rows={5} /></label>
       <button className="primary" disabled={busy || !content.trim()} onClick={() => void preview()}>{pl ? 'Pokaż podgląd' : 'Preview'}</button>
-    </div></section>
+    </div></details>
     {rows && <section className="sets-preview"><h2>{pl ? 'Podgląd' : 'Preview'} ({rows.length})</h2>
       <p>{pl ? `Nowe: ${rows.filter(row => row.status === 'new').length} · istniejące: ${rows.filter(row => row.status === 'existing').length} · duplikaty: ${rows.filter(row => row.status === 'duplicate').length} · błędne: ${rows.filter(row => row.status !== 'new' && row.status !== 'existing' && row.status !== 'duplicate').length} · nieobecne w pliku: ${absentCount}` : `New: ${rows.filter(row => row.status === 'new').length} · existing: ${rows.filter(row => row.status === 'existing').length} · duplicates: ${rows.filter(row => row.status === 'duplicate').length} · invalid: ${rows.filter(row => row.status !== 'new' && row.status !== 'existing' && row.status !== 'duplicate').length} · absent from file: ${absentCount}`}</p>
       <p>{pl ? 'Powtórzenia i błędne numery wymagają poprawy w źródle. Istniejące zestawy pozostają bez zmian, chyba że wybierzesz „Zastąp ilość”.' : 'Duplicates and invalid numbers need correction in the source. Existing sets stay unchanged unless you select “Replace quantity”.'}</p>
@@ -262,7 +359,18 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
       <button className="primary" disabled={busy || !rows.some(row => row.selected) || rows.some(row => row.selected && (!Number.isInteger(row.quantity) || row.quantity < 1 || row.quantity > 10000))} onClick={() => void commit()}>{pl ? 'Zapisz wybrane' : 'Save selected'}</button>
     </section>}
     {error && <p className="error" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {figureImportUndo && <p role="status"><button className="secondary" disabled={busy} onClick={() => void undoFigureImport()}>{pl ? 'Cofnij import figurek' : 'Undo figure import'}</button></p>}
     <section className="sets-owned"><h2>{pl ? 'Posiadane zestawy' : 'Owned sets'} ({sets?.total ?? '—'})</h2>
+      <section className="settings-card set-figure-import"><div><h3>{pl ? 'Figurki z posiadanych zestawów' : 'Figures from owned sets'}</h3><p>{pl ? 'Sprawdź pobrane figurki i zatwierdź dodanie egzemplarzy do kolekcji. Ponowny import zachowuje wcześniejsze decyzje.' : 'Review fetched figures and approve adding copies to the collection. Reimport preserves earlier decisions.'}</p></div><button className="primary" disabled={busy} onClick={() => void previewFigures()}>{pl ? 'Przejrzyj figurki' : 'Review figures'}</button></section>
+      {figureImport && <section className="sets-preview set-figure-review"><div className="set-review-heading"><div><h3>{pl ? 'Podgląd importu figurek' : 'Figure import preview'}</h3><p>{pl ? `Gotowe zestawy: ${figureImport.ready_sets} · wymagają rozstrzygnięcia: ${figureImport.unresolved_sets} · figurki do decyzji: ${reviewRows.length}.` : `Ready sets: ${figureImport.ready_sets} · unresolved: ${figureImport.unresolved_sets} · figures to decide: ${reviewRows.length}.`}</p></div><button className="secondary" onClick={() => setFigureImport(null)}>{pl ? 'Zamknij' : 'Close'}</button></div>
+        {reviewRows.length === 0 ? <p>{pl ? 'Wszystkie pobrane figurki są już rozliczone albo zestawy nie zawierają figurek.' : 'All fetched figures are already accounted for, or the sets contain no figures.'}</p> : <>
+          <div className="set-review-impact"><strong>+{copiesToAdd} {pl ? 'figurek w kolekcji' : 'figures in collection'}</strong><span>{pl ? `Powiązanie istniejących: ${copiesToLink} · świadomie pominięte: ${copiesToSkip} · wymagają decyzji: ${undecidedRows}` : `Existing copies to link: ${copiesToLink} · explicitly skipped: ${copiesToSkip} · need a decision: ${undecidedRows}`}</span></div>
+          <p>{pl ? 'Dla figurek obecnych już w kolekcji wybierz: dodaj nowy egzemplarz, powiąż istniejący albo pomiń. Powiązanie nie zwiększa liczby figurek.' : 'For figures already in your collection, choose to add a new copy, link an existing copy, or skip. Linking does not increase the count.'}</p>
+          <div className="set-review-defaults"><label>{pl ? 'Stan nowych egzemplarzy (propozycja)' : 'Condition of new copies (proposal)'}<select value={importCondition} onChange={event => setImportCondition(event.target.value as 'new' | 'used' | 'damaged')}><option value="used">{pl ? 'Używana' : 'Used'}</option><option value="new">{pl ? 'Nowa' : 'New'}</option><option value="damaged">{pl ? 'Uszkodzona' : 'Damaged'}</option></select></label><label>{pl ? 'Kompletność (propozycja)' : 'Completeness (proposal)'}<select value={importCompleteness} onChange={event => setImportCompleteness(event.target.value as 'complete' | 'incomplete' | 'unknown')}><option value="complete">{pl ? 'Kompletna' : 'Complete'}</option><option value="incomplete">{pl ? 'Niekompletna' : 'Incomplete'}</option><option value="unknown">{pl ? 'Nieustalona' : 'Unknown'}</option></select></label></div>
+          <details className="set-review-details" ref={figureDetailsRef}><summary>{pl ? `Pokaż szczegóły ${reviewRows.length} pozycji i zmień wybory` : `Show ${reviewRows.length} rows and edit choices`}</summary><div className="sets-table-wrap"><table><thead><tr><th>{pl ? 'Zestaw' : 'Set'}</th><th>{pl ? 'Figurka' : 'Figure'}</th><th>{pl ? 'Oczekiwane' : 'Expected'}</th><th>{pl ? 'Ilość' : 'Quantity'}</th><th>{pl ? 'Decyzja' : 'Decision'}</th></tr></thead><tbody>{reviewRows.map(row => { const key = figureRowKey(row); const decision = figureDecisions[key] ?? 'undecided'; const quantity = figureQuantities[key] ?? row.remaining; return <tr key={key}><td>{row.set_number}</td><td><div className="set-review-figure">{row.image_url ? <img src={row.image_url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : null}<span><strong>{row.name}</strong><small>{row.external_id}</small></span></div></td><td>{row.remaining}{row.imported > 0 && <small>{pl ? ` · już rozliczono ${row.imported}` : ` · already accounted for ${row.imported}`}</small>}</td><td><input aria-label={`${pl ? 'Ilość' : 'Quantity'}: ${row.name}, ${row.set_number}`} type="number" min="1" max={Math.min(row.remaining, 10000)} value={quantity} disabled={decision === 'skip' || decision === 'undecided'} onChange={event => setFigureQuantities(previous => ({ ...previous, [key]: Number(event.target.value) }))} /></td><td><select aria-label={`${pl ? 'Decyzja' : 'Decision'}: ${row.name}, ${row.set_number}`} value={decision} onChange={event => setFigureDecisions(previous => ({ ...previous, [key]: event.target.value }))}>{row.existing.length > 0 && <option value="undecided">{pl ? 'Wybierz działanie' : 'Choose action'}</option>}<option value="add">{pl ? 'Dodaj do kolekcji' : 'Add to collection'}</option><option value="skip">{pl ? 'Pomiń' : 'Skip'}</option>{row.existing.filter(item => item.available >= quantity).map(item => <option value={`link:${item.item_id}`} key={item.item_id}>{pl ? `Powiąż istniejące (dostępne ${item.available})` : `Link existing (available ${item.available})`}</option>)}</select></td></tr>; })}</tbody></table></div></details>
+          <div className="set-review-actions"><span>{undecidedRows > 0 ? (pl ? `Wybierz działanie dla ${undecidedRows} pozycji.` : `Choose an action for ${undecidedRows} rows.`) : (pl ? 'Zapis nastąpi dopiero po zatwierdzeniu.' : 'Nothing is saved until you confirm.')}</span><button className="primary" disabled={busy || invalidFigureQuantity || undecidedRows > 0} onClick={() => void commitFigures()}>{copiesToAdd > 0 ? (pl ? `Dodaj ${copiesToAdd} figurek do kolekcji` : `Add ${copiesToAdd} figures to collection`) : (pl ? 'Zapisz decyzje' : 'Save decisions')}</button></div>
+        </>}
+      </section>}
       {syncStatus && syncStatus.total > 0 && <div className="set-sync-summary" role="status"><strong>{pl ? 'Wyszukiwanie figurek w zestawach' : 'Finding figures in sets'}</strong><p>{pl ? `Zakończono ${(syncStatus.counts.ready ?? 0) + (syncStatus.counts.no_minifigs ?? 0)} z ${syncStatus.total}.` : `Completed ${(syncStatus.counts.ready ?? 0) + (syncStatus.counts.no_minifigs ?? 0)} of ${syncStatus.total}.`} {needsChoice?.total ? (pl ? `${needsChoice.total} zestawów czeka na wybór wariantu.` : `${needsChoice.total} sets need a variant choice.`) : null} {syncStatus.queued > 0 ? (pl ? `${syncStatus.queued} w kolejce.` : `${syncStatus.queued} queued.`) : null}</p><progress max={syncStatus.total} value={(syncStatus.counts.ready ?? 0) + (syncStatus.counts.no_minifigs ?? 0)} /><p>{pl ? `${syncStatus.counts.ready ?? 0} z figurkami, ${syncStatus.counts.no_minifigs ?? 0} bez figurek, ${syncStatus.counts.failed ?? 0} z błędem.` : `${syncStatus.counts.ready ?? 0} with figures, ${syncStatus.counts.no_minifigs ?? 0} without figures, ${syncStatus.counts.failed ?? 0} failed.`}</p>{syncStatus.queued === 0 && syncStatus.total > (syncStatus.counts.ready ?? 0) + (syncStatus.counts.no_minifigs ?? 0) + (needsChoice?.total ?? 0) && <button className="primary" onClick={() => void startSync()}>{pl ? 'Pobierz pozostałe figurki' : 'Fetch remaining figures'}</button>}</div>}
       {needsChoice && needsChoice.total > 0 && <section className="set-choice-section" id="sets-needs-choice"><h3>{pl ? `Wymagają wyboru wariantów (${needsChoice.total})` : `Variant choices needed (${needsChoice.total})`}</h3><p>{pl ? 'Możesz posiadać kilka wariantów z jednego numeru. Zaznacz każdy posiadany wariant i podaj jego ilość. Pozostałe nie zostaną dodane.' : 'You may own several variants under one number. Select each owned variant and its quantity. The others will not be added.'}</p>
         {needsChoice.items.map(item => <article className="set-choice-item" key={item.id}><div><strong>{item.number} · {item.name || (pl ? 'Bez nazwy' : 'Unnamed')}</strong><span>{(choiceOverride[item.id] ?? item).variant_candidates.length} {pl ? 'możliwych wariantów' : 'possible variants'}</span><button className="secondary" onClick={() => void openChoice(item)}>{activeChoice === item.id ? (pl ? 'Zwiń' : 'Collapse') : (pl ? 'Wybierz warianty' : 'Select variants')}</button></div>

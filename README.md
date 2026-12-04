@@ -1,26 +1,26 @@
 # FigDex
 
-Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, interfejs PL/EN, bez logowania. Projekt jest rozwijany etapami według lokalnej dokumentacji `Docs/`.
+Prywatna, lokalna biblioteka minifigurek. Jeden użytkownik, ciemny motyw, interfejs PL/EN, bez logowania. Aktualna wizja produktu jest w lokalnym `Docs/FINAL_VISION.md`; stan wdrożenia i luki w `Docs/IMPLEMENTATION_STATUS.md`.
 
 ## Co już działa
 
-- Pulpit z liczbą egzemplarzy, wariantów i grup wariant + pochodzenie.
+- Kolekcja jako strona startowa, z liczbą fizycznych egzemplarzy nad galerią.
 - Ręczne dodawanie figurek: nazwa, motyw, ilość, pochodzenie, stan, kompletność i notatka.
 - Dodawanie kolejnych partii z kafelka. Oryginał i replika jednego wariantu mają osobne kafelki; ilości są sumowane.
-- Szczegóły partii: edycja całej partii albo pojedynczego egzemplarza (rozdzielenie), usuwanie po potwierdzeniu i cofnięcie przez 5 minut.
-- Ulubione dla pary wariant + pochodzenie: serce na kafelku i osobny widok. Usunięcie ostatniej partii usuwa oznaczenie, cofnięcie je przywraca.
-- Katalog Rebrickable: wyszukiwanie na żądanie po nazwie i figurkach zestawu z pełnym numerem; wymaga własnego klucza API.
-- Globalna wyszukiwarka w nagłówku z zakresem Kolekcja/Katalog. Katalog jest odpytywany tylko po zatwierdzeniu zapytania.
-- Wyniki katalogu tworzą galerię zdjęć dostawcy z powiększeniem i porównaniem do trzech wariantów. Wybrany wariant można dodać do kolekcji lub wishlisty; pozostałe wyniki nie trafiają do bazy.
+- Szczegóły w panelu bocznym: edycja całej partii albo pojedynczego egzemplarza (rozdzielenie), usuwanie po potwierdzeniu i cofnięcie przez 5 minut.
+- Ulubione dla pary wariant + pochodzenie: serce na kafelku; ulubione są na początku kolekcji. Usunięcie ostatniej partii usuwa oznaczenie, cofnięcie je przywraca.
+- Katalog Rebrickable: wyszukiwanie na żądanie po nazwie i ID figurki, pełnym lub bazowym numerze zestawu oraz obsługiwanym linku Rebrickable; wymaga własnego klucza API. Dla bazowego numeru z kilkoma wydaniami użytkownik wybiera wydanie przed pokazaniem jego figurek.
+- Globalna wyszukiwarka w nagłówku zawsze przeszukuje katalog po zatwierdzeniu zapytania. Lokalny filtr kolekcji jest oddzielny.
+- Wyniki katalogu tworzą neutralną galerię zdjęć dostawcy, z bocznym panelem szczegółów, powiększeniem i porównaniem do trzech wariantów. Wybrany wariant można dodać do kolekcji lub wishlisty; pozostałe wyniki nie trafiają do bazy.
 - Własne zdjęcia JPEG/PNG/WebP dla posiadanych figurek z miniaturami WebP. Własne zdjęcie ma pierwszeństwo, a fotografia oryginału przy replice jest oznaczona jako referencyjna.
-- Wishlista: ręczne dodanie i edycja ilości, priorytetu, ceny docelowej za sztukę, preferowanego pochodzenia i notatki; usunięcie oraz częściowe lub pełne przeniesienie do kolekcji z ceną zakupu za sztukę i możliwością cofnięcia transferu przez 5 minut.
-- Moje zestawy: lokalny import pliku LEGO Builder JSON, CSV lub listy numerów, podgląd i poprawianie ilości przed zapisem, niedestrukcyjny ponowny import, edycja ilości i usuwanie zestawów. Nowe zestawy po zatwierdzeniu są kolejkowane do pobrania minifigurek i ich ilości z Rebrickable; wcześniej zapisane zestawy wymagają kliknięcia „Pobierz figurki ze wszystkich zestawów”. Dla niejednoznacznego numeru można wybrać kilka posiadanych wariantów i określić liczbę sztuk każdego. Zbiorcze wpisy „Complete - All Sets” są wykluczone z wyboru; komplet serii oznacza wybór wszystkich posiadanych pojedynczych wariantów. Katalogowe figurki nie są automatycznie dodawane do kolekcji.
-- Lokalna wyszukiwarka po nazwie, paginacja i wirtualizacja wierszy galerii.
+- Wishlista: galeria ze zdjęciami katalogowymi, filtr i sortowanie, panel boczny, ręczne dodanie i edycja ilości, priorytetu, ceny docelowej za sztukę, preferowanego pochodzenia i notatki; częściowe lub pełne przeniesienie do kolekcji z możliwością cofnięcia transferu przez 5 minut.
+- Import zestawów LEGO Builder JSON, CSV lub listy numerów z podglądem i pobieraniem katalogowych figurek. Zestawy są dostępne z menu Dodaj i Ustawień. Dla niejednoznacznego numeru można wybrać kilka wariantów; wpisy „Complete - All Sets” są wykluczone. Po pobraniu składów można zatwierdzić zbiorczy import figurek do fizycznej kolekcji i cofnąć całą operację przez pięć minut, dopóki dodane partie nie zostaną zmienione. Rozliczenie zapamiętuje dodanie, powiązanie istniejącej partii i pominięcie, więc identyczny ponowny import nie tworzy duplikatów.
+- Lokalny filtr kolekcji po nazwie, motywie, pochodzeniu, stanie i kompletności; sortowanie, paginacja i wirtualizacja wierszy galerii.
 - Trwałe dane SQLite, migracja Alembic, zapamiętywanie języka.
 - Idempotentny zapis i podstawowa ochrona lokalnego API przed żądaniami z obcych stron.
 - Snapshot SQLite oraz pełny backup bazy i własnych zdjęć z manifestem i kontrolą sum.
 
-FigDex ma być wizualną biblioteką. Użytkownik identyfikuje fizyczną figurkę sam, porównując ją ze zdjęciami katalogowymi. Nie ma automatycznego rozpoznawania zdjęć. Zdjęcia Rebrickable są wyświetlane bez trwałego kopiowania; warunki przechowywania i przetwarzania obrazów wymagają dalszej weryfikacji. Kompletowanie, pełne wyszukiwanie po aliasach, sezonach i zestawach oraz wyceny rynkowe nie są jeszcze gotowe. Wyszukiwanie lokalne jest na razie prostym dopasowaniem nazwy.
+FigDex ma być wizualną biblioteką. Użytkownik identyfikuje fizyczną figurkę sam, porównując ją ze zdjęciami katalogowymi. Nie ma automatycznego rozpoznawania zdjęć. Zdjęcia Rebrickable są wyświetlane bez trwałego kopiowania; warunki przechowywania i przetwarzania obrazów wymagają dalszej weryfikacji. Kompletowanie, pełny lokalny indeks katalogowy oraz wyceny rynkowe nie są jeszcze gotowe. Wyszukiwanie lokalne jest na razie prostym dopasowaniem nazwy.
 
 ## Uruchomienie lokalne bez Dockera
 

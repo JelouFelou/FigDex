@@ -52,6 +52,23 @@ class SetVariantSelectionList(BaseModel):
     variants: list[SelectedSetVariant] = Field(min_length=1, max_length=100)
 
 
+class SetFigureImportDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    set_number: str = Field(pattern=r"^[0-9]{2,10}(?:-[1-9][0-9]{0,3})?$", max_length=15)
+    external_id: str = Field(pattern=r"^fig-[0-9]+$", max_length=50)
+    action: Literal["add", "link", "skip"]
+    collection_item_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+    quantity: int | None = Field(default=None, ge=1, le=10000, strict=True)
+    condition: Condition = "used"
+    completeness: Completeness | None = "complete"
+
+
+class SetFigureImportCommit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decisions: list[SetFigureImportDecision] = Field(max_length=10000)
+
+
 class AddItem(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -180,6 +197,7 @@ class WishlistEntry(BaseModel):
     target_price_minor: int | None
     notes: str | None
     version: int
+    image_url: str | None = None
 
 
 class WishlistUpdate(BaseModel):

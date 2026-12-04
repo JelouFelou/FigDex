@@ -15,7 +15,8 @@ from pathlib import Path
 from app.config import Settings
 from app.media import media_path
 
-SCHEMA_VERSION = "0010"
+SCHEMA_VERSION = "0012"
+RESTORABLE_SCHEMA_VERSIONS = {"0010", "0011", SCHEMA_VERSION}
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -25,9 +26,8 @@ def _validate_database(path: Path) -> None:
             raise ValueError("Database integrity check failed")
         if database.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Database foreign key check failed")
-        if database.execute("SELECT version_num FROM alembic_version").fetchone() != (
-            SCHEMA_VERSION,
-        ):
+        version = database.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+        if version not in RESTORABLE_SCHEMA_VERSIONS:
             raise ValueError("Unsupported schema version")
 
 
@@ -111,7 +111,8 @@ def restore_bundle(source: Path, data_dir: Path) -> None:
             manifest = json.loads(archive.read(manifest_info))
             if not isinstance(manifest, dict):
                 raise ValueError("Invalid backup manifest")
-            if manifest.get("format") != 1 or manifest.get("schema") != SCHEMA_VERSION:
+            if (manifest.get("format") != 1
+                    or manifest.get("schema") not in RESTORABLE_SCHEMA_VERSIONS):
                 raise ValueError("Unsupported backup format")
             files = manifest.get("files")
             if not isinstance(files, dict) or "collection.sqlite" not in files:

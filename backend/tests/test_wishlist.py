@@ -1,5 +1,10 @@
 from uuid import uuid4
 
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.database import make_engine
+from app.models import FigureSource
 from tests.test_collection import add
 
 
@@ -12,6 +17,26 @@ def post(client, path, body, key=None):
             "Idempotency-Key": key or str(uuid4()),
         },
     )
+
+
+def test_wishlist_gallery_uses_catalog_image_without_adding_a_copy(client, data_dir):
+    figure_id = add(client, {
+        "name": "Gallery figure", "origin": "lego", "condition": "used"
+    }).json()["figure_id"]
+    engine = make_engine(Settings(data_dir=data_dir).database_url)
+    with Session(engine) as session, session.begin():
+        session.add(FigureSource(
+            figure_id=figure_id, provider="rebrickable",
+            external_id="fig-919191", image_url="https://example.test/figure.png",
+        ))
+    before = client.get("/api/v1/statistics").json()["copies"]
+    assert post(client, "/api/v1/wishlist", {
+        "figure_id": figure_id, "quantity_remaining": 1,
+    }).status_code == 201
+    entries = client.get("/api/v1/wishlist").json()
+    assert entries[0]["image_url"] == "https://example.test/figure.png"
+    assert client.get("/api/v1/statistics").json()["copies"] == before
+    engine.dispose()
 
 
 def test_partial_full_transfer_and_retry(client):

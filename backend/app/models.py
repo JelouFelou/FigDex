@@ -138,6 +138,25 @@ class SetVariantFigure(Base):
     quantity: Mapped[int]
 
 
+class SetFigureAllocation(Base):
+    __tablename__ = "set_figure_allocations"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="positive_set_allocation_quantity"),
+        CheckConstraint("action IN ('add','link','skip')", name="valid_set_allocation_action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=identifier)
+    set_number: Mapped[str] = mapped_column(String(15), index=True)
+    external_id: Mapped[str] = mapped_column(String(50), index=True)
+    collection_item_id: Mapped[str | None] = mapped_column(
+        ForeignKey("collection_items.id", ondelete="SET NULL"), index=True
+    )
+    mutation_key: Mapped[str | None] = mapped_column(String(36), index=True)
+    quantity: Mapped[int]
+    action: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[str] = mapped_column(String, default=utc_now)
+
+
 class CollectionItem(Base):
     __tablename__ = "collection_items"
     __table_args__ = (

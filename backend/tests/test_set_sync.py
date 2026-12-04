@@ -21,6 +21,28 @@ class FakeProvider:
         )], total=1)
 
 
+def test_catalog_base_set_number_returns_variant_choices(data_dir):
+    class ChoiceProvider(FakeProvider):
+        async def find_set_variant_details(self, number, page=1):
+            assert number == "12345" and page == 1
+            return [{
+                "number": "12345-1", "name": "First edition", "year": 2020,
+                "num_parts": 100, "image_url": None,
+            }, {
+                "number": "12345-2", "name": "Second edition", "year": 2021,
+                "num_parts": 120, "image_url": None,
+            }], False
+
+    app = create_app(Settings(data_dir=data_dir, rebrickable_api_key=""), provider=ChoiceProvider())
+    with TestClient(app, base_url="http://localhost") as client:
+        variants = client.get("/api/v1/catalog/sets/12345/variants")
+        assert variants.status_code == 200
+        assert [row["number"] for row in variants.json()["items"]] == [
+            "12345-1", "12345-2"
+        ]
+        assert client.get("/api/v1/catalog/sets/abc/variants").status_code == 422
+
+
 def test_owned_set_sync_extracts_figures_without_creating_physical_copies(data_dir):
     settings = Settings(data_dir=data_dir, rebrickable_api_key="")
     engine = make_engine(settings.database_url)

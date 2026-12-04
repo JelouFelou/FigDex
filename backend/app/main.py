@@ -5,7 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
@@ -33,6 +33,7 @@ from app.models import (
     OwnedSetVariant,
     Preference,
     SetFigure,
+    SetFigureAllocation,
     SetImportSession,
     SetVariantFigure,
     UndoAction,
@@ -53,6 +54,7 @@ from app.schemas import (
     ItemCreated,
     Origin,
     Preferences,
+    SetFigureImportCommit,
     SetImportCommit,
     SetImportPreview,
     SetUpdate,
@@ -84,7 +86,7 @@ def create_app(
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         # Migration is explicit: startup must fail if the database is not ready.
         with engine.connect() as connection:
-            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0010":
+            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "0012":
                 raise RuntimeError("Run alembic upgrade head before starting FigDex")
         sync_task = None
         if settings.rebrickable_api_key.get_secret_value() or provider is not None:
@@ -488,6 +490,265 @@ def create_app(
                     "verification": "unknown",
                 } for row in figures],
             }
+
+    def figure_import_snapshot(session: Session) -> dict:
+        """Use only completed, locally cached set inventories. No provider calls."""
+        sets = session.scalars(select(OwnedSet).where(
+            OwnedSet.catalog_status == "ready"
+        ).order_by(OwnedSet.number)).all()
+        set_ids = [owned.id for owned in sets]
+        variants = session.scalars(select(OwnedSetVariant).where(
+            OwnedSetVariant.owned_set_id.in_(set_ids)
+        )).all() if set_ids else []
+        variants_by_set: dict[str, dict[str, int]] = {}
+        for variant in variants:
+            variants_by_set.setdefault(variant.owned_set_id, {})[variant.number] = variant.quantity
+        variant_rows = session.scalars(select(SetVariantFigure).where(
+            SetVariantFigure.owned_set_id.in_(set_ids)
+        )).all() if set_ids else []
+        base_rows = session.scalars(select(SetFigure).where(
+            SetFigure.owned_set_id.in_(set_ids)
+        )).all() if set_ids else []
+        expected: dict[tuple[str, str], dict] = {}
+        for owned in sets:
+            selected = variants_by_set.get(owned.id)
+            matching = (
+                ((row.external_id, row.name, row.image_url,
+                  row.quantity * selected[row.variant_number])
+                 for row in variant_rows if row.owned_set_id == owned.id and selected
+                 and row.variant_number in selected)
+                if selected else
+                ((row.external_id, row.name, row.image_url, row.quantity * owned.quantity)
+                 for row in base_rows if row.owned_set_id == owned.id)
+            )
+            for external_id, name, image_url, quantity in matching:
+                key = (owned.number, external_id)
+                row = expected.setdefault(key, {
+                    "set_number": owned.number, "set_name": owned.name,
+                    "external_id": external_id, "name": name,
+                    "image_url": image_url, "expected": 0,
+                })
+                row["expected"] += quantity
+
+        allocations = session.scalars(select(SetFigureAllocation)).all()
+        items = {item.id: item for item in session.scalars(select(CollectionItem).where(
+            CollectionItem.origin == "lego"
+        )).all()}
+        linked_totals: dict[str, int] = {}
+        imported: dict[tuple[str, str], int] = {}
+        for allocation in allocations:
+            key = (allocation.set_number, allocation.external_id)
+            imported[key] = imported.get(key, 0) + allocation.quantity
+            if allocation.collection_item_id not in items:
+                continue
+            item = items[allocation.collection_item_id]
+            stable_id = str(uuid5(
+                NAMESPACE_URL, f"figdex:rebrickable:{allocation.external_id}"
+            ))
+            if item.figure_id != stable_id:
+                # Legacy/manual source mappings can use a different local UUID.
+                source_id = session.scalar(select(FigureSource.figure_id).where(
+                    FigureSource.provider == "rebrickable",
+                    FigureSource.external_id == allocation.external_id
+                ))
+                if item.figure_id != source_id:
+                    continue
+            linked_totals[item.id] = linked_totals.get(item.id, 0) + allocation.quantity
+        external_ids = {external_id for _, external_id in expected}
+        sources = {source.external_id: source.figure_id for source in session.scalars(
+            select(FigureSource).where(FigureSource.provider == "rebrickable",
+                                       FigureSource.external_id.in_(external_ids))
+        )} if external_ids else {}
+        rows = []
+        for key in sorted(expected):
+            row = expected[key]
+            already = imported.get(key, 0)
+            remaining = max(0, row["expected"] - already)
+            figure_id = sources.get(row["external_id"], str(uuid5(
+                NAMESPACE_URL, f"figdex:rebrickable:{row['external_id']}"
+            )))
+            existing = [{
+                "item_id": item.id,
+                "available": item.quantity - linked_totals.get(item.id, 0),
+            } for item in items.values() if item.figure_id == figure_id
+                and item.quantity > linked_totals.get(item.id, 0)]
+            rows.append({**row, "imported": already, "remaining": remaining,
+                         "existing": sorted(existing, key=lambda value: value["item_id"])})
+        unresolved = session.scalar(select(func.count()).select_from(OwnedSet).where(
+            OwnedSet.catalog_status.in_(("unresolved", "pending", "failed"))
+        )) or 0
+        return {"rows": rows, "unresolved_sets": unresolved,
+                "ready_sets": len(sets)}
+
+    def figure_import_fingerprint(snapshot: dict) -> str:
+        return hashlib.sha256(json.dumps(
+            snapshot, sort_keys=True, ensure_ascii=False
+        ).encode()).hexdigest()
+
+    @app.get("/api/v1/sets/figures/import/preview")
+    def preview_set_figure_import():
+        with Session(engine) as session:
+            snapshot = figure_import_snapshot(session)
+            return {**snapshot, "fingerprint": figure_import_fingerprint(snapshot)}
+
+    @app.post("/api/v1/sets/figures/import/commit")
+    def commit_set_figure_import(
+        payload: SetFigureImportCommit,
+        idempotency_key: Annotated[UUID, Header()],
+    ):
+        digest = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            previous = session.get(Mutation, str(idempotency_key))
+            if previous:
+                if previous.request_hash != digest:
+                    raise HTTPException(409, "idempotency_conflict")
+                result = json.loads(previous.response_json)
+                if result.get("undone"):
+                    raise HTTPException(409, "set_import_undone")
+                return result
+            snapshot = figure_import_snapshot(session)
+            if figure_import_fingerprint(snapshot) != payload.fingerprint:
+                raise HTTPException(409, "set_import_preview_stale")
+            rows = {(row["set_number"], row["external_id"]): row
+                    for row in snapshot["rows"] if row["remaining"] > 0}
+            decisions = {(row.set_number, row.external_id): row
+                         for row in payload.decisions}
+            if len(decisions) != len(payload.decisions) or decisions.keys() != rows.keys():
+                raise HTTPException(422, "set_import_decisions_invalid")
+            availability = {candidate["item_id"]: candidate["available"]
+                            for row in rows.values() for candidate in row["existing"]}
+            counts = {"added_copies": 0, "linked_copies": 0, "skipped_copies": 0}
+            for key, row in rows.items():
+                decision = decisions[key]
+                quantity = decision.quantity if decision.quantity is not None else row["remaining"]
+                if quantity > row["remaining"]:
+                    raise HTTPException(422, "set_import_quantity_invalid")
+                if decision.action == "skip":
+                    if decision.collection_item_id is not None or decision.quantity is not None:
+                        raise HTTPException(422, "set_import_decisions_invalid")
+                    counts["skipped_copies"] += row["remaining"]
+                    item_id = None
+                elif decision.action == "link":
+                    item_id = decision.collection_item_id
+                    if item_id is None or item_id not in {
+                        candidate["item_id"] for candidate in row["existing"]
+                    } or availability.get(item_id, 0) < quantity:
+                        raise HTTPException(409, "set_import_link_unavailable")
+                    availability[item_id] -= quantity
+                    counts["linked_copies"] += quantity
+                else:
+                    if decision.collection_item_id is not None or quantity > 10000:
+                        raise HTTPException(422, "set_import_decisions_invalid")
+                    external_id = row["external_id"]
+                    source = session.scalar(select(FigureSource).where(
+                        FigureSource.provider == "rebrickable",
+                        FigureSource.external_id == external_id
+                    ))
+                    figure_id = source.figure_id if source else str(uuid5(
+                        NAMESPACE_URL, f"figdex:rebrickable:{external_id}"
+                    ))
+                    if session.get(Figure, figure_id) is None:
+                        session.add(Figure(id=figure_id, name=row["name"]))
+                        session.flush()
+                    if source is None:
+                        session.add(FigureSource(
+                            figure_id=figure_id, provider="rebrickable",
+                            external_id=external_id, image_url=row["image_url"],
+                        ))
+                    elif row["image_url"] and not source.image_url:
+                        source.image_url = row["image_url"]
+                    item = CollectionItem(
+                        figure_id=figure_id, origin="lego", condition=decision.condition,
+                        completeness=decision.completeness, quantity=quantity,
+                        notes=f"LEGO set {row['set_number']}",
+                    )
+                    session.add(item)
+                    session.flush()
+                    item_id = item.id
+                    counts["added_copies"] += quantity
+                session.add(SetFigureAllocation(
+                    set_number=row["set_number"], external_id=row["external_id"],
+                    collection_item_id=item_id,
+                    quantity=row["remaining"] if decision.action == "skip" else quantity,
+                    action=decision.action, mutation_key=str(idempotency_key),
+                ))
+                if decision.action != "skip" and quantity < row["remaining"]:
+                    excluded = row["remaining"] - quantity
+                    session.add(SetFigureAllocation(
+                        set_number=row["set_number"], external_id=row["external_id"],
+                        collection_item_id=None, quantity=excluded, action="skip",
+                        mutation_key=str(idempotency_key),
+                    ))
+                    counts["skipped_copies"] += excluded
+            expiry = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+            result = {
+                **counts, "kind": "set_figure_import",
+                "undo_id": str(idempotency_key), "undo_expires_at": expiry,
+            }
+            session.add(Mutation(
+                key=str(idempotency_key), request_hash=digest,
+                response_json=json.dumps(result),
+            ))
+            session.commit()
+            return result
+
+    @app.post("/api/v1/sets/figures/import/{import_id}/undo")
+    def undo_set_figure_import(import_id: UUID):
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            mutation = session.get(Mutation, str(import_id))
+            if mutation is None:
+                raise HTTPException(404, "set_import_not_found")
+            result = json.loads(mutation.response_json)
+            if result.get("kind") != "set_figure_import":
+                raise HTTPException(404, "set_import_not_found")
+            if result.get("undone"):
+                return {"undone": True}
+            if result["undo_expires_at"] < datetime.now(UTC).isoformat():
+                raise HTTPException(409, "undo_unavailable")
+            allocations = session.scalars(select(SetFigureAllocation).where(
+                SetFigureAllocation.mutation_key == str(import_id)
+            )).all()
+            added_items = []
+            for allocation in allocations:
+                if allocation.action != "add" or allocation.collection_item_id is None:
+                    continue
+                item = session.get(CollectionItem, allocation.collection_item_id)
+                if item is None:
+                    continue
+                if (
+                    item.version != 1 or item.quantity != allocation.quantity
+                    or item.origin != "lego"
+                    or item.notes != f"LEGO set {allocation.set_number}"
+                    or item.purchase_price_minor is not None
+                ):
+                    raise HTTPException(409, "set_import_changed")
+                other_allocations = session.scalars(select(SetFigureAllocation).where(
+                    SetFigureAllocation.collection_item_id == item.id,
+                    SetFigureAllocation.mutation_key != str(import_id),
+                )).all()
+                if other_allocations:
+                    raise HTTPException(409, "set_import_changed")
+                added_items.append(item)
+            for allocation in allocations:
+                session.delete(allocation)
+            session.flush()
+            for item in added_items:
+                session.delete(item)
+            session.flush()
+            for item in added_items:
+                remaining = session.scalar(select(func.count()).select_from(CollectionItem).where(
+                    CollectionItem.figure_id == item.figure_id,
+                    CollectionItem.origin == item.origin,
+                )) or 0
+                if remaining == 0:
+                    favorite = session.get(Favorite, (item.figure_id, item.origin))
+                    if favorite:
+                        session.delete(favorite)
+            mutation.response_json = json.dumps({**result, "undone": True})
+            session.commit()
+            return {"undone": True}
 
     @app.post("/api/v1/sets/{set_id}/variant")
     async def select_set_variant(set_id: str, payload: SetVariantSelection):
@@ -911,6 +1172,24 @@ def create_app(
     async def catalog_set_figures(set_number: str, page: int = Query(default=1, ge=1, le=100)):
         return await catalog_request(lambda live: live.get_set_figures(set_number, page))
 
+    @app.get("/api/v1/catalog/sets/{base_number}/variants")
+    async def catalog_set_variants(base_number: str):
+        if (
+            not base_number.isascii()
+            or not base_number.isdecimal()
+            or not 2 <= len(base_number) <= 10
+        ):
+            raise HTTPException(422, "invalid_set_number")
+        variants = []
+        for page_number in range(1, 11):
+            found, has_next = await catalog_request(
+                lambda live, number=page_number: live.find_set_variant_details(base_number, number)
+            )
+            variants.extend(found)
+            if not has_next:
+                break
+        return {"items": variants}
+
     @app.get("/api/v1/catalog/status")
     def catalog_status(ids: str = Query(max_length=1000)):
         external_ids = list(dict.fromkeys(ids.split(",")))
@@ -1093,6 +1372,11 @@ def create_app(
     def collection(
         q: str = Query(default="", max_length=200),
         favorites_only: bool = False,
+        origin: Literal["lego", "replica", "third_party"] | None = None,
+        theme: str = Query(default="", max_length=120),
+        condition: Literal["new", "used", "damaged"] | None = None,
+        completeness: Literal["complete", "incomplete", "unknown"] | None = None,
+        sort: Literal["name", "quantity", "newest"] = "name",
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=48, ge=1, le=100),
     ):
@@ -1105,6 +1389,7 @@ def create_app(
                 FigurePhoto.media_id.label("media_id"),
                 FigureSource.image_url.label("catalog_image_url"),
                 func.sum(CollectionItem.quantity).label("quantity"),
+                func.max(CollectionItem.created_at).label("latest"),
                 (func.count(Favorite.figure_id) > 0).label("favorite"),
             )
             .join(CollectionItem, CollectionItem.figure_id == Figure.id)
@@ -1124,13 +1409,32 @@ def create_app(
         )
         if favorites_only:
             grouped = grouped.where(Favorite.figure_id.is_not(None))
+        if origin:
+            grouped = grouped.where(CollectionItem.origin == origin)
+        if theme:
+            grouped = grouped.where(Figure.theme == theme)
+        if condition:
+            grouped = grouped.where(CollectionItem.condition == condition)
+        if completeness:
+            grouped = grouped.where(
+                CollectionItem.completeness.is_(None) if completeness == "unknown"
+                else CollectionItem.completeness == completeness
+            )
         if q.strip():
             # Escape LIKE wildcards; this small initial search is not a full FTS implementation.
             grouped = grouped.where(Figure.name.icontains(q.strip(), autoescape=True))
         with Session(engine) as session:
             total = session.scalar(select(func.count()).select_from(grouped.subquery()))
+            sorted_by = {
+                "name": [func.lower(Figure.name)],
+                "quantity": [func.sum(CollectionItem.quantity).desc(), func.lower(Figure.name)],
+                "newest": [func.max(CollectionItem.created_at).desc(), func.lower(Figure.name)],
+            }[sort]
             rows = session.execute(
-                grouped.order_by(func.lower(Figure.name), Figure.id, CollectionItem.origin)
+                grouped.order_by(
+                    func.count(Favorite.figure_id).desc(),
+                    *sorted_by, Figure.id, CollectionItem.origin,
+                )
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             ).mappings()
@@ -1139,7 +1443,7 @@ def create_app(
                     CollectionCard(
                         **{
                             key: value for key, value in row.items()
-                            if key not in {"media_id", "catalog_image_url"}
+                            if key not in {"media_id", "catalog_image_url", "latest"}
                         },
                         image_url=(
                             f"/api/v1/media/{row['media_id']}/256"
@@ -1157,6 +1461,16 @@ def create_app(
                 page=page,
                 page_size=page_size,
             )
+
+    @app.get("/api/v1/collection/filters")
+    def collection_filters():
+        with Session(engine) as session:
+            themes = session.scalars(
+                select(Figure.theme).join(CollectionItem, CollectionItem.figure_id == Figure.id)
+                .where(Figure.theme.is_not(None), Figure.theme != "")
+                .distinct().order_by(Figure.theme)
+            ).all()
+            return {"themes": themes}
 
     @app.post("/api/v1/collection", response_model=ItemCreated, status_code=201)
     def add_item(payload: AddItem, idempotency_key: Annotated[UUID, Header()]):
@@ -1456,8 +1770,9 @@ def create_app(
     def wishlist():
         with Session(engine) as session:
             rows = session.execute(
-                select(WishlistItem, Figure.name)
+                select(WishlistItem, Figure.name, FigureSource.image_url)
                 .join(Figure, WishlistItem.figure_id == Figure.id)
+                .outerjoin(FigureSource, FigureSource.figure_id == Figure.id)
                 .order_by(WishlistItem.created_at, WishlistItem.id)
             )
             return [
@@ -1471,8 +1786,9 @@ def create_app(
                     target_price_minor=item.target_price_minor,
                     notes=item.notes,
                     version=item.version,
+                    image_url=image_url,
                 )
-                for item, name in rows
+                for item, name, image_url in rows
             ]
 
     @app.post("/api/v1/wishlist", response_model=WishlistEntry, status_code=201)
