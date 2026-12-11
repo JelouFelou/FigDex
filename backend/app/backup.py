@@ -12,6 +12,7 @@ import zipfile
 from contextlib import closing
 from pathlib import Path
 
+from app.catalog_overrides import FILENAME, path_for, read_overrides
 from app.config import Settings
 from app.media import media_path
 
@@ -56,14 +57,23 @@ def _referenced_media(database_path: Path, data_dir: Path) -> list[tuple[str, Pa
             "SELECT DISTINCT m.content_hash, m.original_ext "
             "FROM user_media m JOIN figure_photos p ON p.media_id = m.id"
         ).fetchall()
-    files = []
+    files: dict[str, Path] = {}
     for content_hash, extension in rows:
         for suffix in (extension, "256.webp", "512.webp"):
             path = media_path(data_dir, content_hash, suffix)
             if not path.is_file() or path.is_symlink():
                 raise ValueError("Referenced user photo is missing or unsafe")
-            files.append((path.relative_to(data_dir).as_posix(), path))
-    return files
+            files[path.relative_to(data_dir).as_posix()] = path
+    for folder in read_overrides(data_dir)["folders"].values():
+        if not isinstance(folder, dict) or not folder.get("cover_hash"):
+            continue
+        content_hash, extension = folder["cover_hash"], folder.get("cover_ext")
+        for suffix in (extension, "256.webp", "512.webp"):
+            path = media_path(data_dir, content_hash, suffix)
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("Referenced folder cover is missing or unsafe")
+            files[path.relative_to(data_dir).as_posix()] = path
+    return list(files.items())
 
 
 def bundle(data_dir: Path, destination: Path) -> None:
@@ -76,6 +86,8 @@ def bundle(data_dir: Path, destination: Path) -> None:
         snapshot(data_dir / "collection.sqlite", database_copy)
         media_files = _referenced_media(database_copy, data_dir)
         files = [("collection.sqlite", database_copy), *media_files]
+        if path_for(data_dir).is_file():
+            files.append((FILENAME, path_for(data_dir)))
         manifest = {"format": 1, "schema": SCHEMA_VERSION, "files": {}}
         with destination.open("xb"):
             pass
@@ -126,7 +138,7 @@ def restore_bundle(source: Path, data_dir: Path) -> None:
                     or SHA256_PATTERN.fullmatch(expected_hash) is None
                 ):
                     raise ValueError("Invalid backup manifest")
-                if name != "collection.sqlite" and not (
+                if name not in {"collection.sqlite", FILENAME} and not (
                     name.startswith("user-media/")
                     and len(Path(name).parts) == 3
                     and "\\" not in name
@@ -135,7 +147,8 @@ def restore_bundle(source: Path, data_dir: Path) -> None:
                 if Path(name).is_absolute() or ".." in Path(name).parts:
                     raise ValueError("Unsafe backup path")
                 info = archive.getinfo(name)
-                limit = 4 * 1024**3 if name == "collection.sqlite" else 10 * 1024**2
+                limit = (4 * 1024**3 if name == "collection.sqlite"
+                         else 4 * 1024**2 if name == FILENAME else 10 * 1024**2)
                 if info.file_size > limit or info.file_size < 0:
                     raise ValueError("Backup file exceeds limit")
                 target = staging / name

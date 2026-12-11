@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from xml.etree import ElementTree
 
 import httpx
 from alembic import command
@@ -19,15 +20,19 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import BaseModel, Field
 from sqlalchemy import case, exists, func, select, text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.artwork_registry import artwork_for
+from app.catalog_hierarchy import ADDITIONAL_ROOT, CatalogHierarchyError, load_tree
 from app.catalog_index import CatalogImportError, open_index
 from app.catalog_index import figures as indexed_figures
 from app.catalog_index import search as indexed_search
 from app.catalog_index import themes as indexed_themes
+from app.catalog_overrides import read_overrides, update_overrides
 from app.catalog_sync import due as catalog_sync_due
 from app.catalog_sync import status as catalog_sync_status
 from app.catalog_sync import sync as sync_catalog_exports
@@ -53,7 +58,7 @@ from app.models import (
     WishlistItem,
 )
 from app.providers.contracts import CatalogPage, ProviderError
-from app.providers.rebrickable import RebrickableProvider
+from app.providers.rebrickable import RebrickableProvider, is_complete_series_bundle
 from app.schemas import (
     AddItem,
     Batch,
@@ -67,6 +72,7 @@ from app.schemas import (
     Origin,
     Preferences,
     SetFigureImportCommit,
+    SetFigureImportDecision,
     SetImportCommit,
     SetImportPreview,
     SetUpdate,
@@ -85,6 +91,26 @@ from app.schemas import (
 from app.set_import import duplicate_numbers, parse_sets
 
 
+class CatalogFolderPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    parent_id: int | None = None
+    hidden: bool | None = None
+
+
+class CatalogFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    parent_id: int | None = None
+
+
+class CatalogCoverMode(BaseModel):
+    mode: Literal["default", "auto", "custom"]
+
+
+class CatalogFigureClassification(BaseModel):
+    theme_id: int | None = None
+    character: str | None = Field(default=None, max_length=120)
+
+
 def create_app(
     settings: Settings | None = None, provider: RebrickableProvider | None = None
 ) -> FastAPI:
@@ -93,8 +119,12 @@ def create_app(
     catalog_lock = asyncio.Lock()
     catalog_sync_event = asyncio.Event()
     catalog_sync_running = False
+    auto_reconcile_running = False
+    auto_reconcile_error: str | None = None
     catalog_image_limit = asyncio.Semaphore(4)
     catalog_image_cache: OrderedDict[str, bytes] = OrderedDict()
+    artwork_image_limit = asyncio.Semaphore(4)
+    artwork_image_cache: OrderedDict[int, tuple[bytes, str]] = OrderedDict()
     last_provider_call = 0.0
 
     @asynccontextmanager
@@ -106,6 +136,7 @@ def create_app(
                 raise RuntimeError("Run alembic upgrade head before starting FigDex")
         sync_task = None
         index_task = None
+        reconcile_task = asyncio.create_task(auto_reconcile_worker())
         if settings.rebrickable_api_key.get_secret_value() or provider is not None:
             sync_task = asyncio.create_task(sync_sets_worker())
         if settings.catalog_auto_sync:
@@ -125,6 +156,11 @@ def create_app(
                     await index_task
                 except asyncio.CancelledError:
                     pass
+            reconcile_task.cancel()
+            try:
+                await reconcile_task
+            except asyncio.CancelledError:
+                pass
         engine.dispose()
 
     app = FastAPI(title="FigDex", version="0.1.0", lifespan=lifespan)
@@ -144,6 +180,19 @@ def create_app(
                 await asyncio.wait_for(catalog_sync_event.wait(), timeout=60)
             except TimeoutError:
                 pass
+
+    async def auto_reconcile_worker():
+        nonlocal auto_reconcile_running, auto_reconcile_error
+        while True:
+            auto_reconcile_running = True
+            try:
+                await asyncio.to_thread(auto_reconcile_once)
+                auto_reconcile_error = None
+            except Exception as exc:
+                auto_reconcile_error = type(exc).__name__
+            finally:
+                auto_reconcile_running = False
+            await asyncio.sleep(10)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
     @app.middleware("http")
@@ -258,6 +307,384 @@ def create_app(
             if len(catalog_image_cache) > 128:
                 catalog_image_cache.popitem(last=False)
             return Response(optimized, media_type="image/webp")
+
+    @app.get("/api/v1/catalog/artwork/{folder_id}")
+    async def catalog_folder_artwork(folder_id: int):
+        entry = artwork_for(folder_id)
+        if entry is None:
+            raise HTTPException(404, "artwork_not_found")
+        cached = artwork_image_cache.get(folder_id)
+        if cached is not None:
+            artwork_image_cache.move_to_end(folder_id)
+            data, mime = cached
+        else:
+            async with artwork_image_limit:
+                try:
+                    async with httpx.AsyncClient(
+                        timeout=12, follow_redirects=False,
+                        headers={"User-Agent": "FigDex-local-catalog/1.0"},
+                    ) as client:
+                        async with client.stream("GET", entry["image_url"]) as source:
+                            source.raise_for_status()
+                            mime = source.headers.get("content-type", "").split(";")[0]
+                            expected = ("image/svg+xml" if entry["image_url"].endswith(".svg")
+                                        else "image/webp" if entry["image_url"].endswith(".webp")
+                                        else "image/png")
+                            if mime != expected:
+                                raise ValueError("artwork_type_invalid")
+                            content = bytearray()
+                            async for chunk in source.aiter_bytes():
+                                content.extend(chunk)
+                                if len(content) > 1_000_000:
+                                    raise ValueError("artwork_too_large")
+                    data = bytes(content)
+                    if mime == "image/svg+xml":
+                        # The official SVGs use currentColor, which resolves to black
+                        # inside an <img>. Render that CSS token for our dark cards.
+                        data = data.replace(b"currentColor", b"#fff")
+                        root = ElementTree.fromstring(data)
+                        if not root.tag.endswith("}svg") and root.tag != "svg":
+                            raise ValueError("artwork_svg_invalid")
+                        if any(node.tag.rsplit("}", 1)[-1].lower() in {
+                            "script", "foreignObject", "image",
+                        } for node in root.iter()):
+                            raise ValueError("artwork_svg_unsafe")
+                    else:
+                        with Image.open(io.BytesIO(data)) as image:
+                            expected_format = "WEBP" if mime == "image/webp" else "PNG"
+                            if (image.format != expected_format or image.width < 50
+                                    or image.height < 50):
+                                raise ValueError("artwork_png_invalid")
+                            image.verify()
+                except (httpx.HTTPError, OSError, ValueError,
+                        ElementTree.ParseError, UnidentifiedImageError) as exc:
+                    raise HTTPException(502, "artwork_unavailable") from exc
+                artwork_image_cache[folder_id] = (data, mime)
+                if len(artwork_image_cache) > 32:
+                    artwork_image_cache.popitem(last=False)
+        return Response(data, media_type=mime, headers={
+            "Cache-Control": "private, max-age=3600",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/api/v1/catalog/folders/{folder_id}/cover/fallback")
+    def catalog_folder_cover_fallback(folder_id: int):
+        tree = load_tree(settings.data_dir)
+        if folder_id not in tree.themes:
+            raise HTTPException(404, "folder_not_found")
+        return {"cover_ids": tree.cover_ids(
+            tree.figures_in(folder_id), tree.themes[folder_id]["auto_cover_ids"]
+        )}
+
+    def catalog_user_status() -> tuple[set[str], set[str], set[str]]:
+        with Session(engine) as session:
+            owned = session.execute(
+                select(FigureSource.external_id, CollectionItem.origin)
+                .join(CollectionItem, CollectionItem.figure_id == FigureSource.figure_id)
+                .where(FigureSource.provider == "rebrickable", CollectionItem.quantity > 0)
+            ).all()
+            wished = set(session.scalars(
+                select(FigureSource.external_id)
+                .join(WishlistItem, WishlistItem.figure_id == FigureSource.figure_id)
+                .where(FigureSource.provider == "rebrickable")
+            ))
+        original = {external_id for external_id, origin in owned if origin == "lego"}
+        replica = {external_id for external_id, origin in owned if origin == "replica"}
+        return original, replica, wished
+
+    @app.get("/api/v1/catalog/tree")
+    def catalog_tree(folder_id: int | None = Query(None),
+                     all_themes: bool = False, show_hidden: bool = False):
+        try:
+            tree = load_tree(settings.data_dir)
+            if folder_id is not None and folder_id not in tree.themes:
+                raise HTTPException(404, "folder_not_found")
+            original, replica, _wished = catalog_user_status()
+            child_ids = tree.children[folder_id]
+            children = [tree.summary(item, original, replica) for item in child_ids
+                        if tree.figures_in(item) and
+                        (show_hidden or not tree.themes[item]["hidden"])]
+            owned_child_count = sum(bool(item["owned_original"] or item["owned_replica"])
+                                    for item in children)
+            if folder_id is None and not all_themes and not show_hidden:
+                owned_children = [item for item in children if
+                                  item["owned_original"] or item["owned_replica"] or
+                                  not item["completion_goal"]]
+                if owned_children:
+                    children = owned_children
+            if folder_id is None:
+                children.sort(key=lambda item: (
+                    not item["completion_goal"], item["name"].casefold(), item["id"]
+                ))
+            else:
+                def child_order(item):
+                    first_year = item["year_from"] if item["year_from"] is not None else 9999
+                    numbered = re.match(r"^Series (\d+) Minifigures$", item["name"])
+                    return (first_year, 0 if numbered else 1,
+                            int(numbered.group(1)) if numbered else 0,
+                            item["name"].casefold(), item["id"])
+                children.sort(key=child_order)
+            years, characters = tree.groups(folder_id, original, replica)
+            current = tree.summary(folder_id, original, replica) if folder_id else None
+            new_covers = {str(item["id"]): item["cover_ids"] for item in children
+                          if item["cover_ids"] and not
+                          tree.themes[item["id"]]["auto_cover_ids"]}
+            if new_covers:
+                def persist_covers(value):
+                    for theme_key, ids in new_covers.items():
+                        value["folders"].setdefault(theme_key, {}).setdefault(
+                            "auto_cover_ids", ids
+                        )
+                update_overrides(settings.data_dir, persist_covers)
+            return {
+                "folder": current, "breadcrumbs": tree.path(folder_id),
+                "children": children, "years": years,
+                "characters": characters,
+                "grouping": tree.grouping(folder_id),
+                "total": len(tree.figures_in(folder_id)) if folder_id else len(tree.figures),
+                "all_themes": all_themes, "owned_child_count": owned_child_count,
+                "show_hidden": show_hidden,
+                "hidden_child_count": sum(bool(tree.themes[item]["hidden"])
+                                          for item in child_ids if tree.figures_in(item)),
+            }
+        except CatalogHierarchyError as exc:
+            raise HTTPException(503, "catalog_tree_invalid") from exc
+
+    @app.get("/api/v1/catalog/browse")
+    def catalog_browse(
+        folder_id: int | None = Query(None),
+        year: int | None = Query(None, ge=1900, le=2200),
+        character: str | None = Query(None, min_length=1, max_length=120),
+        filter_by: Literal["all", "owned", "missing", "wishlist", "original", "replica"] = "all",
+        sort: Literal["name", "year"] = "name",
+        owned_first: bool = True,
+        q: str = Query("", max_length=100),
+        page: int = Query(1, ge=1), page_size: int = Query(48, ge=1, le=100),
+    ):
+        try:
+            tree = load_tree(settings.data_dir)
+            original, replica, wished = catalog_user_status()
+            return tree.browse(
+                folder_id, original=original, replica=replica, wishlist=wished,
+                year=year, character=character, filter_by=filter_by,
+                sort=sort, owned_first=owned_first, query=q,
+                page=page, page_size=page_size,
+            )
+        except CatalogHierarchyError as exc:
+            raise HTTPException(404, "folder_not_found") from exc
+
+    @app.post("/api/v1/catalog/folders", status_code=201)
+    def create_catalog_folder(payload: CatalogFolderCreate):
+        tree = load_tree(settings.data_dir)
+        if payload.parent_id is not None and payload.parent_id not in tree.themes:
+            raise HTTPException(422, "folder_parent_invalid")
+        if not payload.name.strip():
+            raise HTTPException(422, "folder_name_invalid")
+        def mutate(value):
+            negative = [int(key) for key in value["folders"] if int(key) < 0]
+            folder_id = min([0, *negative]) - 1
+            value["folders"][str(folder_id)] = {
+                "kind": "user", "name": payload.name.strip(),
+                "parent_id": payload.parent_id,
+            }
+            return folder_id
+        folder_id = update_overrides(settings.data_dir, mutate)
+        return {"folder": load_tree(settings.data_dir).themes[folder_id]}
+
+    @app.get("/api/v1/catalog/folders/options")
+    def catalog_folder_options():
+        tree = load_tree(settings.data_dir)
+        return {"items": [
+            {"id": theme_id, "label": " / ".join(
+                item["name"] for item in tree.path(theme_id)
+            )}
+            for theme_id in sorted(
+                (item for item in tree.themes if item != ADDITIONAL_ROOT),
+                key=lambda item: (
+                " / ".join(part["name"] for part in tree.path(item)).casefold(), item
+                ),
+            )
+        ]}
+
+    @app.delete("/api/v1/catalog/folders/{folder_id}")
+    def delete_catalog_folder(folder_id: int):
+        tree = load_tree(settings.data_dir)
+        if folder_id >= 0 or folder_id == ADDITIONAL_ROOT or folder_id not in tree.themes:
+            raise HTTPException(404, "folder_not_found")
+        if tree.children[folder_id] or tree.direct[folder_id]:
+            raise HTTPException(409, "folder_not_empty")
+        update_overrides(settings.data_dir, lambda value: value["folders"].pop(
+            str(folder_id), None
+        ))
+        return {"deleted": True}
+
+    @app.patch("/api/v1/catalog/folders/{folder_id}")
+    def update_catalog_folder(folder_id: int, payload: CatalogFolderPatch):
+        tree = load_tree(settings.data_dir)
+        if folder_id == ADDITIONAL_ROOT or folder_id not in tree.themes:
+            raise HTTPException(404, "folder_not_found")
+        if "parent_id" in payload.model_fields_set and payload.parent_id is not None:
+            if payload.parent_id not in tree.themes:
+                raise HTTPException(422, "folder_parent_invalid")
+            if folder_id in {item["id"] for item in tree.path(payload.parent_id)}:
+                raise HTTPException(422, "folder_cycle")
+        if "name" in payload.model_fields_set and payload.name is not None:
+            if not payload.name.strip():
+                raise HTTPException(422, "folder_name_invalid")
+        if folder_id < 0 and "name" in payload.model_fields_set and payload.name is None:
+            raise HTTPException(422, "folder_name_invalid")
+        def mutate(value):
+            folder = value["folders"].setdefault(str(folder_id), {})
+            if "name" in payload.model_fields_set:
+                if payload.name is None:
+                    folder.pop("name", None)
+                else:
+                    folder["name"] = payload.name.strip()
+            if "parent_id" in payload.model_fields_set:
+                folder["parent_id"] = payload.parent_id
+            if "hidden" in payload.model_fields_set:
+                if payload.hidden is None:
+                    folder.pop("hidden", None)
+                else:
+                    folder["hidden"] = payload.hidden
+        update_overrides(settings.data_dir, mutate)
+        return {"folder": load_tree(settings.data_dir).themes[folder_id]}
+
+    @app.delete("/api/v1/catalog/folders/{folder_id}/overrides")
+    def reset_catalog_folder(folder_id: int):
+        if folder_id < 0:
+            raise HTTPException(422, "user_folder_has_no_source")
+        if folder_id not in load_tree(settings.data_dir).themes:
+            raise HTTPException(404, "folder_not_found")
+        def mutate(value):
+            folder = value["folders"].get(str(folder_id), {})
+            for key in ("name", "parent_id", "hidden"):
+                folder.pop(key, None)
+            if not folder:
+                value["folders"].pop(str(folder_id), None)
+        update_overrides(settings.data_dir, mutate)
+        return {"folder": load_tree(settings.data_dir).themes[folder_id]}
+
+    @app.patch("/api/v1/catalog/figures/{external_id}/classification")
+    def update_catalog_classification(external_id: str,
+                                      payload: CatalogFigureClassification):
+        tree = load_tree(settings.data_dir)
+        if external_id not in tree.figures:
+            raise HTTPException(404, "figure_not_found")
+        if (payload.theme_id is not None and payload.theme_id not in tree.themes):
+            raise HTTPException(422, "folder_not_found")
+        if "character" in payload.model_fields_set and payload.character is not None:
+            if not payload.character.strip():
+                raise HTTPException(422, "character_invalid")
+        def mutate(value):
+            figure = value["figures"].setdefault(external_id, {})
+            if "theme_id" in payload.model_fields_set:
+                if payload.theme_id is None:
+                    figure.pop("theme_id", None)
+                else:
+                    figure["theme_id"] = payload.theme_id
+            if "character" in payload.model_fields_set:
+                if payload.character is None:
+                    figure.pop("character", None)
+                else:
+                    figure["character"] = payload.character.strip()
+            if not figure:
+                value["figures"].pop(external_id, None)
+        update_overrides(settings.data_dir, mutate)
+        return {"classification": read_overrides(settings.data_dir)["figures"].get(
+            external_id, {}
+        )}
+
+    @app.get("/api/v1/catalog/figures/{external_id}/classification")
+    def catalog_figure_classification(external_id: str):
+        tree = load_tree(settings.data_dir)
+        if external_id not in tree.figures:
+            raise HTTPException(404, "figure_not_found")
+        direct = [theme_id for theme_id, items in tree.direct.items()
+                  if external_id in items]
+        return {
+            "override": tree.overrides["figures"].get(external_id, {}),
+            "folders": [tree.path(theme_id) for theme_id in direct],
+            "character": tree.characters.get(external_id),
+        }
+
+    @app.put("/api/v1/catalog/folders/{folder_id}/cover")
+    async def upload_catalog_cover(folder_id: int, request: Request):
+        if folder_id not in load_tree(settings.data_dir).themes:
+            raise HTTPException(404, "folder_not_found")
+        if request.headers.get("content-type", "").split(";")[0] not in {
+            "image/jpeg", "image/png", "image/webp", "application/octet-stream",
+        }:
+            raise HTTPException(415, "image_format_invalid")
+        chunks = []
+        length = 0
+        async for chunk in request.stream():
+            length += len(chunk)
+            if length > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "image_size_invalid")
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        try:
+            prepared = await run_in_threadpool(prepare_image, data)
+        except ValueError as exc:
+            raise HTTPException(415, str(exc)) from exc
+        await run_in_threadpool(persist_image, settings.data_dir, prepared, data)
+        def mutate(value):
+            folder = value["folders"].setdefault(str(folder_id), {})
+            folder["cover_hash"] = prepared.content_hash
+            folder["cover_ext"] = prepared.original_ext
+            folder["cover_mode"] = "custom"
+        update_overrides(settings.data_dir, mutate)
+        return {"cover_url": f"/api/v1/catalog/folders/{folder_id}/cover"}
+
+    @app.get("/api/v1/catalog/folders/{folder_id}/cover")
+    def get_catalog_cover(folder_id: int):
+        folder = read_overrides(settings.data_dir)["folders"].get(str(folder_id), {})
+        content_hash = folder.get("cover_hash")
+        if not content_hash:
+            raise HTTPException(404, "cover_not_found")
+        path = media_path(settings.data_dir, content_hash, "512.webp")
+        if not path.is_file():
+            raise HTTPException(404, "cover_not_found")
+        return FileResponse(path, media_type="image/webp")
+
+    @app.delete("/api/v1/catalog/folders/{folder_id}/cover")
+    def remove_catalog_cover(folder_id: int):
+        if folder_id not in load_tree(settings.data_dir).themes:
+            raise HTTPException(404, "folder_not_found")
+        def mutate(value):
+            folder = value["folders"].setdefault(str(folder_id), {})
+            folder.pop("cover_hash", None)
+            folder.pop("cover_ext", None)
+            folder["cover_mode"] = "default"
+        update_overrides(settings.data_dir, mutate)
+        return {"cover_url": None}
+
+    @app.put("/api/v1/catalog/folders/{folder_id}/cover/mode")
+    def set_catalog_cover_mode(folder_id: int, payload: CatalogCoverMode):
+        if folder_id not in load_tree(settings.data_dir).themes:
+            raise HTTPException(404, "folder_not_found")
+        if payload.mode == "custom" and not read_overrides(settings.data_dir)[
+            "folders"
+        ].get(str(folder_id), {}).get("cover_hash"):
+            raise HTTPException(422, "cover_not_found")
+        def mutate(value):
+            folder = value["folders"].setdefault(str(folder_id), {})
+            folder["cover_mode"] = payload.mode
+        update_overrides(settings.data_dir, mutate)
+        return {"cover_mode": payload.mode}
+
+    @app.post("/api/v1/catalog/folders/{folder_id}/cover/regenerate")
+    def regenerate_catalog_cover(folder_id: int):
+        tree = load_tree(settings.data_dir)
+        if folder_id not in tree.themes:
+            raise HTTPException(404, "folder_not_found")
+        ids = tree.cover_ids(tree.figures_in(folder_id))
+        def mutate(value):
+            value["folders"].setdefault(str(folder_id), {})["auto_cover_ids"] = ids
+        update_overrides(settings.data_dir, mutate)
+        return {"cover_ids": ids}
 
     @app.get("/api/v1/catalog/index/themes")
     def catalog_index_themes():
@@ -863,11 +1290,258 @@ def create_app(
             snapshot, sort_keys=True, ensure_ascii=False
         ).encode()).hexdigest()
 
+    def hydrate_set_inventories(session: Session, db) -> int:
+        """Complete unfinished owned sets from the local catalog without altering allocations."""
+        hydrated = 0
+        for owned in session.scalars(select(OwnedSet)).all():
+            variants = session.scalars(select(OwnedSetVariant).where(
+                OwnedSetVariant.owned_set_id == owned.id
+            )).all()
+            targets = variants if variants else [owned]
+            for target in targets:
+                existing_model = SetVariantFigure if variants else SetFigure
+                conditions = [existing_model.owned_set_id == owned.id]
+                if variants:
+                    conditions.append(SetVariantFigure.variant_number == target.number)
+                has_rows = session.scalar(select(func.count()).select_from(
+                    existing_model
+                ).where(*conditions)) or 0
+                if target.catalog_status == "ready" and has_rows:
+                    continue
+                number = target.number if variants else (owned.canonical_number or owned.number)
+                if not variants and "-" not in number:
+                    choices = [row["set_num"] for row in db.execute(
+                        "SELECT set_num, name FROM sets WHERE set_num LIKE ?",
+                        (f"{number}-%",),
+                    ) if not is_complete_series_bundle(row["name"])]
+                    if len(choices) != 1:
+                        continue
+                    number = choices[0]
+                    owned.canonical_number = number
+                catalog_set = db.execute(
+                    "SELECT name FROM sets WHERE set_num=?", (number,)
+                ).fetchone()
+                if catalog_set is None or is_complete_series_bundle(catalog_set["name"]):
+                    continue
+                catalog_rows = db.execute("""
+                    SELECT fs.fig_num, f.name, f.image_url, fs.quantity
+                    FROM figure_sets AS fs JOIN figures AS f ON f.fig_num=fs.fig_num
+                    WHERE fs.set_num=?
+                """, (number,)).fetchall()
+                for old in session.scalars(select(existing_model).where(*conditions)).all():
+                    session.delete(old)
+                session.flush()
+                for row in catalog_rows:
+                    values = {
+                        "owned_set_id": owned.id, "external_id": row["fig_num"],
+                        "name": row["name"][:200], "image_url": row["image_url"],
+                        "quantity": row["quantity"],
+                    }
+                    if variants:
+                        values["variant_number"] = target.number
+                    session.add(existing_model(**values))
+                target.catalog_status = "ready" if catalog_rows else "no_minifigs"
+                target.sync_error = None
+                target.sync_after = None
+                if not variants:
+                    owned.catalog_synced_at = datetime.now(UTC).isoformat()
+                hydrated += 1
+            if variants:
+                session.flush()
+                refresh_variant_group_status(session, owned.id)
+        session.flush()
+        return hydrated
+
+    def auto_reconcile_once() -> dict:
+        """Use the same allocation ledger as reviewed imports, in one SQLite transaction."""
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                return {"hydrated_sets": 0, "added_copies": 0, "linked_copies": 0}
+            with Session(engine) as session:
+                session.execute(text("BEGIN IMMEDIATE"))
+                hydrated = hydrate_set_inventories(session, db)
+                snapshot = figure_import_snapshot(session)
+                undone_auto: set[tuple[str, str]] = set()
+                for record in session.scalars(select(Mutation)).all():
+                    result = json.loads(record.response_json)
+                    if result.get("kind") == "set_figure_auto_import" and result.get("undone"):
+                        undone_auto.update(tuple(row) for row in result.get("auto_rows", []))
+                unmapped_originals = {name.casefold() for name in session.scalars(
+                    select(Figure.name).join(CollectionItem).where(
+                        CollectionItem.origin == "lego",
+                        ~exists(select(FigureSource.figure_id).where(
+                            FigureSource.figure_id == Figure.id,
+                            FigureSource.provider == "rebrickable",
+                        )),
+                    )
+                )}
+                availability = {candidate["item_id"]: candidate["available"]
+                                for row in snapshot["rows"] for candidate in row["existing"]}
+                rows: dict[tuple[str, str], dict] = {}
+                decisions = {}
+                for row in snapshot["rows"]:
+                    key = (row["set_number"], row["external_id"])
+                    if (not row["remaining"] or row["remaining"] > 10000
+                            or key in undone_auto):
+                        continue
+                    candidates = [candidate for candidate in row["existing"]
+                                  if availability[candidate["item_id"]] > 0]
+                    if len(candidates) > 1:
+                        continue
+                    if candidates and availability[candidates[0]["item_id"]] < row["remaining"]:
+                        continue
+                    if not candidates and row["name"].casefold() in unmapped_originals:
+                        continue
+                    action = "link" if candidates else "add"
+                    item_id = candidates[0]["item_id"] if candidates else None
+                    if item_id:
+                        availability[item_id] -= row["remaining"]
+                    rows[key] = row
+                    decisions[key] = SetFigureImportDecision(
+                        set_number=key[0], external_id=key[1], action=action,
+                        collection_item_id=item_id, quantity=row["remaining"],
+                    )
+                result = {"hydrated_sets": hydrated, "added_copies": 0,
+                          "linked_copies": 0, "ambiguous_rows": sum(
+                              row["remaining"] > 0 for row in snapshot["rows"]
+                          ) - len(rows)}
+                if rows:
+                    key = uuid4()
+                    removed_wishlist: list[dict] = []
+                    counts = apply_figure_decisions(
+                        session, rows, decisions, key, removed_wishlist
+                    )
+                    result.update(counts)
+                    record = {
+                        **counts, "kind": "set_figure_auto_import",
+                        "auto_rows": [list(item) for item in rows],
+                        "removed_wishlist": removed_wishlist,
+                        "settled_sets": len({item[0] for item in rows}),
+                        "undo_id": str(key),
+                        "undo_expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+                    }
+                    session.add(Mutation(
+                        key=str(key), request_hash=hashlib.sha256(
+                            json.dumps(record, sort_keys=True).encode()
+                        ).hexdigest(), response_json=json.dumps(record),
+                    ))
+                session.commit()
+                return result
+
+    @app.get("/api/v1/sets/figures/reconcile/status")
+    def set_reconcile_status():
+        with Session(engine) as session:
+            results = [json.loads(row.response_json) for row in session.scalars(
+                select(Mutation)
+            )]
+            latest = max((value for value in results if value.get("kind") ==
+                          "set_figure_auto_import"),
+                         key=lambda value: value["undo_expires_at"], default=None)
+        return {"running": auto_reconcile_running, "error": auto_reconcile_error,
+                "last": ({key: value for key, value in latest.items()
+                          if key not in {"auto_rows", "removed_wishlist"}}
+                         if latest else None)}
+
+    @app.post("/api/v1/sets/figures/reconcile/run")
+    def run_set_reconcile():
+        return auto_reconcile_once()
+
     @app.get("/api/v1/sets/figures/import/preview")
     def preview_set_figure_import():
         with Session(engine) as session:
             snapshot = figure_import_snapshot(session)
             return {**snapshot, "fingerprint": figure_import_fingerprint(snapshot)}
+
+    def preserve_and_clear_wishlist(session: Session, figure_id: str,
+                                    removed: list[dict]) -> None:
+        for entry in session.scalars(select(WishlistItem).where(
+            WishlistItem.figure_id == figure_id
+        )).all():
+            if not any(value["id"] == entry.id for value in removed):
+                removed.append({
+                    "id": entry.id, "figure_id": entry.figure_id,
+                    "desired_origin": entry.desired_origin,
+                    "quantity_remaining": entry.quantity_remaining,
+                    "priority": entry.priority,
+                    "target_price_minor": entry.target_price_minor,
+                    "notes": entry.notes, "created_at": entry.created_at,
+                    "version": entry.version,
+                })
+            session.delete(entry)
+        session.flush()
+
+    def apply_figure_decisions(session: Session, rows: dict, decisions: dict,
+                               idempotency_key: UUID,
+                               removed_wishlist: list[dict]) -> dict:
+        availability = {candidate["item_id"]: candidate["available"]
+                        for row in rows.values() for candidate in row["existing"]}
+        counts = {"added_copies": 0, "linked_copies": 0, "skipped_copies": 0}
+        for key, row in rows.items():
+            decision = decisions[key]
+            quantity = decision.quantity if decision.quantity is not None else row["remaining"]
+            if quantity > row["remaining"]:
+                raise HTTPException(422, "set_import_quantity_invalid")
+            if decision.action == "skip":
+                if decision.collection_item_id is not None or decision.quantity is not None:
+                    raise HTTPException(422, "set_import_decisions_invalid")
+                counts["skipped_copies"] += row["remaining"]
+                item_id = None
+            elif decision.action == "link":
+                item_id = decision.collection_item_id
+                if item_id is None or item_id not in {
+                    candidate["item_id"] for candidate in row["existing"]
+                } or availability.get(item_id, 0) < quantity:
+                    raise HTTPException(409, "set_import_link_unavailable")
+                availability[item_id] -= quantity
+                linked = session.get(CollectionItem, item_id)
+                preserve_and_clear_wishlist(session, linked.figure_id, removed_wishlist)
+                counts["linked_copies"] += quantity
+            else:
+                if decision.collection_item_id is not None or quantity > 10000:
+                    raise HTTPException(422, "set_import_decisions_invalid")
+                external_id = row["external_id"]
+                source = session.scalar(select(FigureSource).where(
+                    FigureSource.provider == "rebrickable",
+                    FigureSource.external_id == external_id
+                ))
+                figure_id = source.figure_id if source else str(uuid5(
+                    NAMESPACE_URL, f"figdex:rebrickable:{external_id}"
+                ))
+                if session.get(Figure, figure_id) is None:
+                    session.add(Figure(id=figure_id, name=row["name"]))
+                    session.flush()
+                if source is None:
+                    session.add(FigureSource(
+                        figure_id=figure_id, provider="rebrickable",
+                        external_id=external_id, image_url=row["image_url"],
+                    ))
+                elif row["image_url"] and not source.image_url:
+                    source.image_url = row["image_url"]
+                item = CollectionItem(
+                    figure_id=figure_id, origin="lego", condition=decision.condition,
+                    completeness=decision.completeness, quantity=quantity,
+                    notes=f"LEGO set {row['set_number']}",
+                )
+                session.add(item)
+                preserve_and_clear_wishlist(session, figure_id, removed_wishlist)
+                session.flush()
+                item_id = item.id
+                counts["added_copies"] += quantity
+            session.add(SetFigureAllocation(
+                set_number=row["set_number"], external_id=row["external_id"],
+                collection_item_id=item_id,
+                quantity=row["remaining"] if decision.action == "skip" else quantity,
+                action=decision.action, mutation_key=str(idempotency_key),
+            ))
+            if decision.action != "skip" and quantity < row["remaining"]:
+                excluded = row["remaining"] - quantity
+                session.add(SetFigureAllocation(
+                    set_number=row["set_number"], external_id=row["external_id"],
+                    collection_item_id=None, quantity=excluded, action="skip",
+                    mutation_key=str(idempotency_key),
+                ))
+                counts["skipped_copies"] += excluded
+        return counts
 
     @app.post("/api/v1/sets/figures/import/commit")
     def commit_set_figure_import(
@@ -884,7 +1558,8 @@ def create_app(
                 result = json.loads(previous.response_json)
                 if result.get("undone"):
                     raise HTTPException(409, "set_import_undone")
-                return result
+                return {key: value for key, value in result.items()
+                        if key != "removed_wishlist"}
             snapshot = figure_import_snapshot(session)
             if figure_import_fingerprint(snapshot) != payload.fingerprint:
                 raise HTTPException(409, "set_import_preview_stale")
@@ -894,72 +1569,10 @@ def create_app(
                          for row in payload.decisions}
             if len(decisions) != len(payload.decisions) or decisions.keys() != rows.keys():
                 raise HTTPException(422, "set_import_decisions_invalid")
-            availability = {candidate["item_id"]: candidate["available"]
-                            for row in rows.values() for candidate in row["existing"]}
-            counts = {"added_copies": 0, "linked_copies": 0, "skipped_copies": 0}
-            for key, row in rows.items():
-                decision = decisions[key]
-                quantity = decision.quantity if decision.quantity is not None else row["remaining"]
-                if quantity > row["remaining"]:
-                    raise HTTPException(422, "set_import_quantity_invalid")
-                if decision.action == "skip":
-                    if decision.collection_item_id is not None or decision.quantity is not None:
-                        raise HTTPException(422, "set_import_decisions_invalid")
-                    counts["skipped_copies"] += row["remaining"]
-                    item_id = None
-                elif decision.action == "link":
-                    item_id = decision.collection_item_id
-                    if item_id is None or item_id not in {
-                        candidate["item_id"] for candidate in row["existing"]
-                    } or availability.get(item_id, 0) < quantity:
-                        raise HTTPException(409, "set_import_link_unavailable")
-                    availability[item_id] -= quantity
-                    counts["linked_copies"] += quantity
-                else:
-                    if decision.collection_item_id is not None or quantity > 10000:
-                        raise HTTPException(422, "set_import_decisions_invalid")
-                    external_id = row["external_id"]
-                    source = session.scalar(select(FigureSource).where(
-                        FigureSource.provider == "rebrickable",
-                        FigureSource.external_id == external_id
-                    ))
-                    figure_id = source.figure_id if source else str(uuid5(
-                        NAMESPACE_URL, f"figdex:rebrickable:{external_id}"
-                    ))
-                    if session.get(Figure, figure_id) is None:
-                        session.add(Figure(id=figure_id, name=row["name"]))
-                        session.flush()
-                    if source is None:
-                        session.add(FigureSource(
-                            figure_id=figure_id, provider="rebrickable",
-                            external_id=external_id, image_url=row["image_url"],
-                        ))
-                    elif row["image_url"] and not source.image_url:
-                        source.image_url = row["image_url"]
-                    item = CollectionItem(
-                        figure_id=figure_id, origin="lego", condition=decision.condition,
-                        completeness=decision.completeness, quantity=quantity,
-                        notes=f"LEGO set {row['set_number']}",
-                    )
-                    session.add(item)
-                    clear_bookmarks_for_original(session, figure_id)
-                    session.flush()
-                    item_id = item.id
-                    counts["added_copies"] += quantity
-                session.add(SetFigureAllocation(
-                    set_number=row["set_number"], external_id=row["external_id"],
-                    collection_item_id=item_id,
-                    quantity=row["remaining"] if decision.action == "skip" else quantity,
-                    action=decision.action, mutation_key=str(idempotency_key),
-                ))
-                if decision.action != "skip" and quantity < row["remaining"]:
-                    excluded = row["remaining"] - quantity
-                    session.add(SetFigureAllocation(
-                        set_number=row["set_number"], external_id=row["external_id"],
-                        collection_item_id=None, quantity=excluded, action="skip",
-                        mutation_key=str(idempotency_key),
-                    ))
-                    counts["skipped_copies"] += excluded
+            removed_wishlist: list[dict] = []
+            counts = apply_figure_decisions(
+                session, rows, decisions, idempotency_key, removed_wishlist
+            )
             expiry = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
             result = {
                 **counts, "kind": "set_figure_import",
@@ -967,7 +1580,7 @@ def create_app(
             }
             session.add(Mutation(
                 key=str(idempotency_key), request_hash=digest,
-                response_json=json.dumps(result),
+                response_json=json.dumps({**result, "removed_wishlist": removed_wishlist}),
             ))
             session.commit()
             return result
@@ -980,7 +1593,7 @@ def create_app(
             if mutation is None:
                 raise HTTPException(404, "set_import_not_found")
             result = json.loads(mutation.response_json)
-            if result.get("kind") != "set_figure_import":
+            if result.get("kind") not in {"set_figure_import", "set_figure_auto_import"}:
                 raise HTTPException(404, "set_import_not_found")
             if result.get("undone"):
                 return {"undone": True}
@@ -1025,6 +1638,16 @@ def create_app(
                     favorite = session.get(Favorite, (item.figure_id, item.origin))
                     if favorite:
                         session.delete(favorite)
+            for value in result.get("removed_wishlist", []):
+                has_original = session.scalar(select(func.count()).select_from(
+                    CollectionItem
+                ).where(CollectionItem.figure_id == value["figure_id"],
+                        CollectionItem.origin == "lego")) or 0
+                has_wishlist = session.scalar(select(func.count()).select_from(
+                    WishlistItem
+                ).where(WishlistItem.figure_id == value["figure_id"])) or 0
+                if not has_original and not has_wishlist:
+                    session.add(WishlistItem(**value))
             mutation.response_json = json.dumps({**result, "undone": True})
             session.commit()
             return {"undone": True}
@@ -1502,19 +2125,28 @@ def create_app(
             for external_id in external_ids
         }
         with Session(engine) as session:
-            owned = dict(session.execute(
-                select(CollectionItem.figure_id, func.sum(CollectionItem.quantity))
+            owned_rows = session.execute(
+                select(CollectionItem.figure_id, CollectionItem.origin,
+                       CollectionItem.condition, func.sum(CollectionItem.quantity))
                 .where(CollectionItem.figure_id.in_(figure_ids.values()))
-                .group_by(CollectionItem.figure_id)
-            ).all())
+                .group_by(CollectionItem.figure_id, CollectionItem.origin,
+                          CollectionItem.condition)
+            ).all()
             wished = set(session.scalars(
                 select(WishlistItem.figure_id)
                 .where(WishlistItem.figure_id.in_(figure_ids.values()))
             ))
-        return {
-            external_id: {"quantity": owned.get(figure_id, 0), "wishlist": figure_id in wished}
-            for external_id, figure_id in figure_ids.items()
-        }
+        counts = {figure_id: {"quantity": 0, "lego": 0, "replica": 0,
+                               "third_party": 0, "damaged": 0,
+                               "wishlist": figure_id in wished}
+                  for figure_id in figure_ids.values()}
+        for figure_id, origin, condition, quantity in owned_rows:
+            counts[figure_id]["quantity"] += quantity
+            counts[figure_id][origin] += quantity
+            if condition == "damaged":
+                counts[figure_id]["damaged"] += quantity
+        return {external_id: counts[figure_id]
+                for external_id, figure_id in figure_ids.items()}
 
     @app.post(
         "/api/v1/catalog/figures/{external_id}/collection",

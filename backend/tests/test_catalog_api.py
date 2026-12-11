@@ -61,8 +61,10 @@ def test_catalog_choice_creates_only_selected_figure_and_is_idempotent(data_dir)
             "/api/v1/catalog/status", params={"ids": "fig-900001,fig-900002"}
         ).json()
         assert status == {
-            "fig-900001": {"quantity": 0, "wishlist": False},
-            "fig-900002": {"quantity": 0, "wishlist": False},
+            "fig-900001": {"quantity": 0, "lego": 0, "replica": 0,
+                           "third_party": 0, "damaged": 0, "wishlist": False},
+            "fig-900002": {"quantity": 0, "lego": 0, "replica": 0,
+                           "third_party": 0, "damaged": 0, "wishlist": False},
         }
         key = str(uuid4())
         endpoint = "/api/v1/catalog/figures/fig-900001/collection"

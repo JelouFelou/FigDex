@@ -98,7 +98,7 @@ function CardGrid({ cards, size, t, onDetails, onFavorite }: { cards: VariantCar
 }
 
 function App() {
-  const [view, setView] = useState<View>('collection');
+  const [view, setView] = useState<View>(() => new URLSearchParams(location.search).has('catalog') ? 'catalog' : 'collection');
   const [language, setLanguage] = useState<Language>('pl');
   const [stats, setStats] = useState<Statistics | null>(null);
   const [collection, setCollection] = useState<VariantPage | null>(null);
@@ -115,8 +115,15 @@ function App() {
   const [headerQuery, setHeaderQuery] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
-  const [catalogRequest, setCatalogRequest] = useState<CatalogRequest>(null);
-  const [catalogWishlist, setCatalogWishlist] = useState(false);
+  const [catalogRequest, setCatalogRequest] = useState<CatalogRequest>(() => {
+    const url = new URLSearchParams(location.search);
+    return url.get('catalog') === 'search' && url.get('q') ? { query: url.get('q')!, serial: 1 } : null;
+  });
+  const [catalogWishlist, setCatalogWishlist] = useState(() => new URLSearchParams(location.search).get('catalog') === 'wishlist');
+  const [catalogSerial, setCatalogSerial] = useState(0);
+  const lastReconcileToken = useRef<string | null>(null);
+  const reconcileInitialized = useRef(false);
+  const [autoImportNotice, setAutoImportNotice] = useState('');
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -173,6 +180,19 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const onPop = () => {
+      const url = new URLSearchParams(location.search);
+      if (!url.has('catalog')) { setView('collection'); return; }
+      setView('catalog');
+      setCatalogWishlist(url.get('catalog') === 'wishlist');
+      setCatalogRequest(url.get('catalog') === 'search' && url.get('q')
+        ? { query: url.get('q')!, serial: Date.now() } : null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
     const abort = new AbortController();
     api<{ language: Language }>('settings', { signal: abort.signal }).then(settings => {
       if (!abort.signal.aborted) { setLanguage(settings.language); setSettingsReady(true); setSettingsError(false); }
@@ -181,6 +201,32 @@ function App() {
     });
     return () => abort.abort();
   }, [revision]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api<{ last: { undo_id: string; undone?: boolean; added_copies: number; linked_copies: number; settled_sets: number } | null }>('sets/figures/reconcile/status')
+      .then(value => {
+        if (!active) return;
+        const token = value.last ? `${value.last.undo_id}:${!!value.last.undone}` : null;
+        if (!reconcileInitialized.current) {
+          reconcileInitialized.current = true;
+          lastReconcileToken.current = token;
+          return;
+        }
+        if (!value.last) return;
+        if (lastReconcileToken.current === token) return;
+        lastReconcileToken.current = token;
+        setRevision(current => current + 1);
+        setAutoImportNotice(value.last.undone
+          ? (language === 'pl' ? 'Cofnięto automatyczny import figurek.' : 'Automatic figure import undone.')
+          : (language === 'pl'
+            ? `Rozliczono ${value.last.settled_sets} zestawów: dodano ${value.last.added_copies} figurek, powiązano ${value.last.linked_copies}.`
+            : `Reconciled ${value.last.settled_sets} sets: added ${value.last.added_copies} figures, linked ${value.last.linked_copies}.`));
+      }).catch(() => undefined);
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 6000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [language]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -243,6 +289,15 @@ function App() {
     setCatalogRequest(previous => ({ query: searched, serial: (previous?.serial ?? 0) + 1 }));
     setCatalogWishlist(false);
     setView('catalog');
+    history.pushState({ scrollY: 0 }, '', `?catalog=search&q=${encodeURIComponent(searched)}`);
+  }
+
+  function openCatalog(wishlist = false) {
+    history.pushState({ scrollY: 0 }, '', wishlist ? '?catalog=wishlist' : '?catalog=1');
+    setCatalogWishlist(wishlist);
+    setCatalogRequest(null);
+    setCatalogSerial(value => value + 1);
+    setView('catalog');
   }
 
   const nav = [
@@ -253,8 +308,8 @@ function App() {
   return <>
     <a className="skip-link" href="#content">{t.skip}</a>
     <div className="workspace"><header className="topbar">
-      <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('collection'); }}><span>Fig<span>Dex</span></span></a>
-      <nav className="primary-nav" aria-label={t.workspace}>{nav.map(({ key }) => <button key={key} className={view === key ? 'nav-item active' : 'nav-item'} aria-current={view === key ? 'page' : undefined} onClick={() => { if (key === 'catalog') { setCatalogWishlist(false); setCatalogRequest(null); } setView(key); }}>{t[key]}</button>)}</nav>
+      <a className="brand" href="#" onClick={event => { event.preventDefault(); history.pushState({}, '', location.pathname); setView('collection'); }}><span>Fig<span>Dex</span></span></a>
+      <nav className="primary-nav" aria-label={t.workspace}>{nav.map(({ key }) => <button key={key} className={view === key ? 'nav-item active' : 'nav-item'} aria-current={view === key ? 'page' : undefined} onClick={() => { if (key === 'catalog') openCatalog(); else { history.pushState({}, '', location.pathname); setView(key); } }}>{t[key]}</button>)}</nav>
       <form className="global-search" role="search" onSubmit={submitGlobalSearch}>
         <Search size={17} aria-hidden="true" /><input ref={searchInput} type="search" aria-label={t.search} placeholder={t.catalogQuery} value={headerQuery} onChange={event => setHeaderQuery(event.target.value)} maxLength={100} />
         <kbd>Ctrl K</kbd><button type="submit" aria-label={t.catalogSearch}>{t.catalogSearch}</button>
@@ -264,13 +319,14 @@ function App() {
         <button className="settings-link" aria-label={t.settings} title={t.settings} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}><Settings size={19} /></button></div>
     </header>
       <main id="content">
-        <div className="page-heading"><div>
+        {view !== 'catalog' && <div className="page-heading"><div>
           <h1>{t[view]}</h1>{view === 'collection' && <p>{stats ? `${new Intl.NumberFormat(language).format(stats.copies)} ${language === 'pl' ? 'egzemplarzy' : 'copies'}` : '—'}</p>}</div>
-        </div>
+        </div>}
         {(error || settingsError) && <div className="error error-banner" role="alert">{t.error}<button className="secondary" onClick={() => setRevision(r => r + 1)}>{t.retry}</button></div>}
-        {view === 'catalog' && <div className="catalog-mode"><button className={!catalogWishlist ? 'active' : ''} onClick={() => setCatalogWishlist(false)}>{t.catalog}</button><button className={catalogWishlist ? 'active' : ''} onClick={() => { setCatalogRequest(null); setCatalogWishlist(true); }}><Bookmark size={16} />{t.wishlist}</button></div>}
-        <div hidden={view !== 'catalog'}><CatalogView key={catalogRequest?.serial ?? 0} t={t} request={catalogRequest} wishlistOnly={catalogWishlist} revision={revision} onChanged={() => setRevision(r => r + 1)} /></div>
-        {view === 'catalog' ? null : view === 'sets' ? <SetsView language={language} onOpenCatalog={number => { setCatalogRequest(previous => ({ query: number, serial: (previous?.serial ?? 0) + 1 })); setCatalogWishlist(false); setView('catalog'); }} /> : view === 'settings' ? <div className="settings-stack"><section className="settings-card"><div className="settings-icon"><Settings size={22} /></div><div><h2>{t.language}</h2><p>{t.languageDescription}</p></div><select aria-label={t.language} value={language} disabled={languageSaving || !settingsReady} onChange={event => void changeLanguage(event.target.value as Language)}><option value="pl">Polski</option><option value="en">English</option></select></section>
+        {autoImportNotice && <div className="auto-import-notice" role="status">{autoImportNotice}<button className="icon-button" onClick={() => setAutoImportNotice('')} aria-label={t.close}><X size={15} /></button></div>}
+        {view === 'catalog' && <div className="catalog-mode"><button className={!catalogWishlist ? 'active' : ''} onClick={() => openCatalog()}>{t.catalog}</button><button className={catalogWishlist ? 'active' : ''} onClick={() => openCatalog(true)}><Bookmark size={16} />{t.wishlist}</button></div>}
+        <div hidden={view !== 'catalog'}><CatalogView key={catalogRequest?.serial ?? catalogSerial} t={t} request={catalogRequest} wishlistOnly={catalogWishlist} revision={revision} onChanged={() => setRevision(r => r + 1)} /></div>
+        {view === 'catalog' ? null : view === 'sets' ? <SetsView language={language} onChanged={() => setRevision(r => r + 1)} onOpenCatalog={number => { setCatalogRequest(previous => ({ query: number, serial: (previous?.serial ?? 0) + 1 })); setCatalogWishlist(false); setView('catalog'); }} /> : view === 'settings' ? <div className="settings-stack"><section className="settings-card"><div className="settings-icon"><Settings size={22} /></div><div><h2>{t.language}</h2><p>{t.languageDescription}</p></div><select aria-label={t.language} value={language} disabled={languageSaving || !settingsReady} onChange={event => void changeLanguage(event.target.value as Language)}><option value="pl">Polski</option><option value="en">English</option></select></section>
           <section className="settings-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{t.integrations}</h2><p>{t.integrationsText}</p><div className="provider-status"><span>Rebrickable</span><small>{integrations ? integrations.rebrickable.configured ? t.keyConfigured : t.keyMissing : t.pending}</small></div><p>{t.rebrickableSetup}</p><div className="provider-status"><span>BrickLink</span><small>{t.pending}</small></div></div></section>
           <section className="settings-card catalog-sync-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{language === 'pl' ? 'Pełny katalog' : 'Full catalog'}</h2><p>{catalogSync ? `${new Intl.NumberFormat(language).format(catalogSync.figures)} ${language === 'pl' ? 'figurek' : 'figures'} · ${catalogSync.syncing ? (language === 'pl' ? 'Synchronizacja trwa' : 'Sync in progress') : catalogSync.ready ? (language === 'pl' ? 'Gotowy' : 'Ready') : (language === 'pl' ? 'Oczekiwanie na dane' : 'Waiting for data')}` : t.loading}</p>{catalogSync?.last_synced && <small>{language === 'pl' ? 'Ostatnia aktualizacja' : 'Last update'}: {new Date(catalogSync.last_synced).toLocaleString(language)}</small>}{catalogSync?.error && <p className="error" role="alert">{catalogSync.error}</p>}</div><button className="secondary" disabled={catalogSyncQueued || catalogSync?.syncing} onClick={() => void forceCatalogSync()}>{language === 'pl' ? 'Synchronizuj teraz' : 'Sync now'}</button></section>
           <section className="settings-card"><div className="settings-icon"><Box size={22} /></div><div><h2>{t.sets}</h2><p>{language === 'pl' ? 'Lista zestawów i stan pobierania ich figurek.' : 'Owned sets and figure retrieval status.'}</p></div><button className="secondary" onClick={() => setView('sets')}>{language === 'pl' ? 'Otwórz' : 'Open'}</button></section>

@@ -40,7 +40,7 @@ function VariantPicker({ item, details, failed, selected, pl, onToggle, onQuanti
   </div>;
 }
 
-export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; onOpenCatalog: (setNumber: string) => void }) {
+export function SetsView({ language, onOpenCatalog, onChanged }: { language: 'pl' | 'en'; onOpenCatalog: (setNumber: string) => void; onChanged: () => void }) {
   const pl = language === 'pl';
   const [sets, setSets] = useState<SetPage | null>(null);
   const [page, setPage] = useState(1);
@@ -67,11 +67,33 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
   const [figureImport, setFigureImport] = useState<FigureImportPreview | null>(null);
   const figureDetailsRef = useRef<HTMLDetailsElement>(null);
   const [figureImportUndo, setFigureImportUndo] = useState<string | null>(null);
+  const [autoImport, setAutoImport] = useState<{ undo_id: string; undo_expires_at: string; added_copies: number; linked_copies: number; settled_sets: number; undone?: boolean } | null>(null);
   const [figureDecisions, setFigureDecisions] = useState<Record<string, string>>({});
   const [figureQuantities, setFigureQuantities] = useState<Record<string, number>>({});
   const [importCondition, setImportCondition] = useState<'new' | 'used' | 'damaged'>('used');
   const [importCompleteness, setImportCompleteness] = useState<'complete' | 'incomplete' | 'unknown'>('complete');
   const figureImportKey = useRef(crypto.randomUUID());
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api<{ last: typeof autoImport }>('sets/figures/reconcile/status')
+      .then(value => { if (active) setAutoImport(value.last); }).catch(() => undefined);
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 6000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  async function undoAutoImport() {
+    if (!autoImport || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api(`sets/figures/import/${autoImport.undo_id}/undo`, { method: 'POST' });
+      setAutoImport({ ...autoImport, undone: true });
+      setRevision(value => value + 1); onChanged();
+      setNotice(pl ? 'Cofnięto automatyczny import figurek.' : 'Automatic figure import undone.');
+    } catch { setError(pl ? 'Nie udało się cofnąć importu.' : 'Could not undo the import.'); }
+    finally { setBusy(false); }
+  }
 
   useEffect(() => {
     if (figureImport && figureDetailsRef.current) {
@@ -114,7 +136,7 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
       });
       setNotice(pl ? `Dodano ${result.added_copies} figurek, powiązano ${result.linked_copies} istniejących, pominięto ${result.skipped_copies}.` : `Added ${result.added_copies} figures, linked ${result.linked_copies} existing, skipped ${result.skipped_copies}.`);
       setFigureImportUndo(result.undo_id);
-      setFigureImport(null); setRevision(value => value + 1);
+      setFigureImport(null); setRevision(value => value + 1); onChanged();
     } catch (reason) {
       setError(reason instanceof ApiError && reason.code === 'set_import_preview_stale'
         ? (pl ? 'Dane zmieniły się od podglądu. Odśwież go przed zatwierdzeniem.' : 'Data changed since preview. Refresh it before confirming.')
@@ -129,7 +151,7 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
       await api(`sets/figures/import/${figureImportUndo}/undo`, { method: 'POST' });
       setFigureImportUndo(null);
       setNotice(pl ? 'Cofnięto import figurek. Możesz ponownie przejrzeć zestawy.' : 'Figure import undone. You can review the sets again.');
-      setRevision(value => value + 1);
+      setRevision(value => value + 1); onChanged();
     } catch (reason) {
       setError(reason instanceof ApiError && reason.code === 'set_import_changed'
         ? (pl ? 'Nie można cofnąć importu, bo jedna z dodanych partii została już zmieniona.' : 'Cannot undo the import because an added batch has changed.')
@@ -209,7 +231,7 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
         method: 'POST', headers: { 'Idempotency-Key': importKey.current }, body: JSON.stringify({ kind, entries }),
       });
       setNotice(pl ? `Dodano ${result.added}, zaktualizowano ${result.updated}, bez zmian ${result.kept}.` : `Added ${result.added}, updated ${result.updated}, unchanged ${result.kept}.`);
-      setRows(null); setContent(''); setRevision(value => value + 1);
+      setRows(null); setContent(''); setRevision(value => value + 1); onChanged();
     } catch (reason) { setError(reason instanceof ApiError ? reason.code : pl ? 'Błąd zapisu.' : 'Save failed.'); }
     finally { setBusy(false); }
   }
@@ -361,7 +383,8 @@ export function SetsView({ language, onOpenCatalog }: { language: 'pl' | 'en'; o
     {error && <p className="error" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {figureImportUndo && <p role="status"><button className="secondary" disabled={busy} onClick={() => void undoFigureImport()}>{pl ? 'Cofnij import figurek' : 'Undo figure import'}</button></p>}
     <section className="sets-owned"><h2>{pl ? 'Posiadane zestawy' : 'Owned sets'} ({sets?.total ?? '—'})</h2>
-      <section className="settings-card set-figure-import"><div><h3>{pl ? 'Figurki z posiadanych zestawów' : 'Figures from owned sets'}</h3><p>{pl ? 'Sprawdź pobrane figurki i zatwierdź dodanie egzemplarzy do kolekcji. Ponowny import zachowuje wcześniejsze decyzje.' : 'Review fetched figures and approve adding copies to the collection. Reimport preserves earlier decisions.'}</p></div><button className="primary" disabled={busy} onClick={() => void previewFigures()}>{pl ? 'Przejrzyj figurki' : 'Review figures'}</button></section>
+      {autoImport && <div className="auto-import-notice" role="status"><span>{autoImport.undone ? (pl ? 'Automatyczny import cofnięty.' : 'Automatic import undone.') : (pl ? `Automatycznie rozliczono ${autoImport.settled_sets} zestawów: dodano ${autoImport.added_copies} figurek, powiązano ${autoImport.linked_copies}.` : `Automatically reconciled ${autoImport.settled_sets} sets: added ${autoImport.added_copies} figures, linked ${autoImport.linked_copies}.`)}</span>{!autoImport.undone && new Date(autoImport.undo_expires_at).getTime() > Date.now() && <button className="secondary" disabled={busy} onClick={() => void undoAutoImport()}>{pl ? 'Cofnij' : 'Undo'}</button>}</div>}
+      <section className="settings-card set-figure-import"><div><h3>{pl ? 'Figurki z posiadanych zestawów' : 'Figures from owned sets'}</h3><p>{pl ? 'Nowe figurki z jednoznacznych zestawów trafiają do kolekcji automatycznie. Sprawdź pozycje wymagające Twojej decyzji.' : 'Unambiguous set figures enter the collection automatically. Review items requiring your decision.'}</p></div><button className="primary" disabled={busy} onClick={() => void previewFigures()}>{pl ? 'Przejrzyj nierozstrzygnięte' : 'Review unresolved'}</button></section>
       {figureImport && <section className="sets-preview set-figure-review"><div className="set-review-heading"><div><h3>{pl ? 'Podgląd importu figurek' : 'Figure import preview'}</h3><p>{pl ? `Gotowe zestawy: ${figureImport.ready_sets} · wymagają rozstrzygnięcia: ${figureImport.unresolved_sets} · figurki do decyzji: ${reviewRows.length}.` : `Ready sets: ${figureImport.ready_sets} · unresolved: ${figureImport.unresolved_sets} · figures to decide: ${reviewRows.length}.`}</p></div><button className="secondary" onClick={() => setFigureImport(null)}>{pl ? 'Zamknij' : 'Close'}</button></div>
         {reviewRows.length === 0 ? <p>{pl ? 'Wszystkie pobrane figurki są już rozliczone albo zestawy nie zawierają figurek.' : 'All fetched figures are already accounted for, or the sets contain no figures.'}</p> : <>
           <div className="set-review-impact"><strong>+{copiesToAdd} {pl ? 'figurek w kolekcji' : 'figures in collection'}</strong><span>{pl ? `Powiązanie istniejących: ${copiesToLink} · świadomie pominięte: ${copiesToSkip} · wymagają decyzji: ${undecidedRows}` : `Existing copies to link: ${copiesToLink} · explicitly skipped: ${copiesToSkip} · need a decision: ${undecidedRows}`}</span></div>
