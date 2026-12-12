@@ -52,7 +52,7 @@ def test_real_tree_depth_dedup_years_and_breadcrumbs(client, data_dir):
     assert [item["name"] for item in root["children"]] == ["Ninjago", "Star Wars"]
     branch = client.get("/api/v1/catalog/tree?folder_id=1").json()
     assert branch["folder"]["total"] == 2
-    assert [item["name"] for item in branch["children"]] == ["Masters"]
+    assert {item["name"] for item in branch["children"]} == {"Masters", "Pozostałe linie"}
     assert [item["year"] for item in branch["years"]] == [2011, 2015]
     assert sum(item["total"] for item in branch["years"]) == branch["total"]
     assert len(client.get("/api/v1/catalog/browse?folder_id=1").json()["items"]) == 2
@@ -176,7 +176,8 @@ def test_user_reparent_move_figure_and_cycle_guard(client, data_dir):
                            headers=headers, json={"theme_id": 1, "character": "Lloyd"})
     assert changed.status_code == 200
     assert client.get("/api/v1/catalog/tree?folder_id=1").json()["folder"]["total"] == 2
-    assert client.get("/api/v1/catalog/tree?folder_id=1").json()["characters"] == []
+    characters = client.get("/api/v1/catalog/tree?folder_id=1").json()["characters"]
+    assert characters[0]["name"] == "Reszta"
     assert client.get("/api/v1/catalog/figures/fig-2/classification").json()[
         "character"
     ] == "Lloyd"
@@ -238,7 +239,9 @@ def test_reviewed_artwork_registry_has_stable_ids_and_direct_urls():
     assert artwork_for(435)["cache_allowed"] is True
     assert artwork_for(435)["cache_scope"] == "memory_only"
     assert artwork_for(672)["title"] == "Creator 3-in-1"
-    assert artwork_for(324)["use_basis"] == "PD textlogo"
+    assert artwork_for(324)["use_basis"] == "LEGO Fair Play reference"
+    assert artwork_for(900000006)["source_url"].endswith("/ninjago/universe")
+    assert artwork_for(611)["kind"] == "poster"
     assert artwork_for(-1) is None
 
 

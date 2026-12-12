@@ -1,5 +1,6 @@
 """Effective catalog tree: Rebrickable, verified rules, then user corrections."""
 
+import json
 import re
 from collections import defaultdict
 from functools import lru_cache
@@ -9,6 +10,13 @@ from app.artwork_registry import artwork_for
 from app.catalog_characters import SUPPORTED_THEMES, catalog_character
 from app.catalog_index import index_path, open_index
 from app.catalog_overrides import path_for, read_overrides
+from app.catalog_series import NINJAGO_SERIES, SERIES_BASE, series_matches
+
+# Reviewed missing source images are excluded only from automatic cover choices.
+# No source photograph, figure, custom cover or user classification is removed.
+UNAVAILABLE_COVER_IMAGES = {entry["image_url"] for entry in json.loads(
+    Path(__file__).with_name("catalog_cover_unavailable.json").read_text(encoding="utf-8"))
+    if entry["status"] == 404}
 
 # Add only reviewed mappings here, with a source and an accompanying test.
 VERIFIED_PARENTS: dict[int, int | None] = {}
@@ -44,6 +52,24 @@ class CatalogTree:
                 SELECT DISTINCT fs.fig_num, s.theme_id, s.year
                 FROM figure_sets AS fs JOIN sets AS s ON s.set_num=fs.set_num
             """).fetchall()
+            series_sets = json.loads(Path(__file__).with_name(
+                "catalog_series_sets.json").read_text(encoding="utf-8"))
+            set_to_series = defaultdict(set)
+            for entry in series_sets:
+                for set_id in entry["set_ids"]:
+                    set_to_series[set_id].add(entry["series_id"])
+            curated_by_figure: dict[str, set[int]] = defaultdict(set)
+            curated_years = defaultdict(lambda: defaultdict(set))
+            self.series_order = {}
+            for fig_num, set_num, year in db.execute(
+                    "SELECT fs.fig_num, fs.set_num, s.year FROM figure_sets fs "
+                    "JOIN sets s ON s.set_num=fs.set_num"):
+                curated_by_figure[fig_num].update(set_to_series.get(set_num, ()))
+                for series_id in set_to_series.get(set_num, ()):
+                    if year:
+                        curated_years[fig_num][series_id].add(year)
+                        self.series_order[series_id] = min(
+                            self.series_order.get(series_id, year), year)
             frequencies = db.execute(
                 "SELECT fig_num, COUNT(*) FROM figure_sets GROUP BY fig_num"
             ).fetchall()
@@ -52,6 +78,16 @@ class CatalogTree:
         source_themes[ADDITIONAL_ROOT] = {
             "id": ADDITIONAL_ROOT, "name": "Kategorie dodatkowe", "parent_id": None,
         }
+        ninjago = next((key for key, value in source_themes.items()
+                        if value["name"] == "Ninjago" and value["parent_id"] is None), None)
+        if ninjago is not None:
+            for key, name, _pattern in NINJAGO_SERIES:
+                series_id = SERIES_BASE + key
+                if series_id in source_themes:
+                    raise CatalogHierarchyError("Reserved series ID conflicts with source catalog")
+                source_themes[series_id] = {"id": series_id, "name": name,
+                                            "parent_id": SERIES_BASE + 21
+                                            if 31 <= key <= 36 else ninjago}
         for key, override in self.overrides["folders"].items():
             try:
                 theme_id = int(key)
@@ -64,7 +100,13 @@ class CatalogTree:
                 }
         self.frequency = dict(frequencies)
         self.character_themes = {key: value["name"] for key, value in source_themes.items()
-                                 if value["name"] in SUPPORTED_THEMES}
+                                 if value["name"] in SUPPORTED_THEMES
+                                 and value["parent_id"] is None and key > 0}
+        self.non_character_themes = {key for key, value in source_themes.items()
+                                     if value["name"] in {
+                                         "City", "Town", "Creator", "Classic",
+                                         "Collectible Minifigures", "Duplo",
+                                     }}
         self.explicit_characters = {key for key, value in self.overrides["figures"].items()
                                     if isinstance(value, dict) and "character" in value}
         self.years: dict[str, set[int]] = defaultdict(set)
@@ -90,8 +132,9 @@ class CatalogTree:
             self.themes[theme_id] = {
                 "id": theme_id,
                 "name": override.get("name") or source["name"],
-                "kind": "additional" if theme_id == ADDITIONAL_ROOT else (
-                    "user" if theme_id < 0 else "rebrickable"),
+                "kind": ("series" if SERIES_BASE < theme_id <= SERIES_BASE + 99 else
+                         "additional" if theme_id == ADDITIONAL_ROOT else
+                         "user" if theme_id < 0 else "rebrickable"),
                 "parent_id": parent_id,
                 "source_parent_id": source["parent_id"],
                 "hidden": bool(override.get("hidden", False)),
@@ -145,6 +188,31 @@ class CatalogTree:
                 self.characters[fig_num] = character
             else:
                 self.characters.pop(fig_num, None)
+        if ninjago is not None:
+            movie_ids = set()
+            for key, theme in self.themes.items():
+                if theme["source_parent_id"] == ninjago and "Movie" in theme["name"]:
+                    movie_ids.update(self.direct[key])
+            for fig_num in self.direct[ninjago] - movie_ids:
+                if "theme_id" in figure_overrides.get(fig_num, {}):
+                    self.direct[SERIES_BASE + 99].add(fig_num)
+                    self.theme_years[SERIES_BASE + 99][fig_num].update(
+                        self.theme_years[ninjago][fig_num])
+                    continue
+                targets = set(series_matches(self.figures[fig_num]["name"]))
+                targets.update(curated_by_figure.get(fig_num, ()))
+                for target in targets or [SERIES_BASE + 99]:
+                    self.direct[target].add(fig_num)
+                    years = curated_years[fig_num].get(target) or self.theme_years[ninjago][fig_num]
+                    self.theme_years[target][fig_num].update(years)
+                    if 31 <= target - SERIES_BASE <= 35:
+                        self.theme_years[SERIES_BASE + 21][fig_num].update(years)
+            assigned_dr = set().union(*(self.direct[SERIES_BASE + key]
+                                        for key in range(31, 36)))
+            self.direct[SERIES_BASE + 36].update(self.direct[SERIES_BASE + 21] - assigned_dr)
+            for fig_num in self.direct[SERIES_BASE + 36]:
+                self.theme_years[SERIES_BASE + 36][fig_num].update(
+                    self.theme_years[ninjago][fig_num])
         self.branch: dict[int, frozenset[str]] = {}
         for theme_id in self.themes:
             self.figures_in(theme_id)
@@ -153,6 +221,11 @@ class CatalogTree:
         if theme_id is None or theme_id == ADDITIONAL_ROOT:
             return "folders"
         theme = self.themes[theme_id]
+        if theme["kind"] == "series":
+            return "folders" if any(self.figures_in(child)
+                                    for child in self.children[theme_id]) else "figures"
+        if theme["name"] == "Ninjago" and theme["parent_id"] is None:
+            return "folders"
         if theme["name"] == "Collectible Minifigures" and self.children[theme_id]:
             return "folders"
         if theme["name"] == "Star Wars" and theme["parent_id"] is None:
@@ -199,10 +272,12 @@ class CatalogTree:
 
     def cover_ids(self, ids: set[str] | frozenset[str], saved=None) -> list[str]:
         valid = [item for item in (saved or []) if item in ids and
-                 self.figures.get(item, {}).get("image_url")]
+                 self.figures.get(item, {}).get("image_url") and
+                 self.figures[item]["image_url"] not in UNAVAILABLE_COVER_IMAGES]
         if valid:
             return valid[:5]
-        available = [item for item in ids if self.figures[item]["image_url"]]
+        available = [item for item in ids if self.figures[item]["image_url"] and
+                     self.figures[item]["image_url"] not in UNAVAILABLE_COVER_IMAGES]
         available.sort(key=lambda item: (
             -min(self.frequency.get(item, 0), 20),
             self.figures[item]["name"].casefold(), item,
@@ -239,7 +314,7 @@ class CatalogTree:
         if artwork:
             artwork = {**artwork, "display_url": f"/api/v1/catalog/artwork/{theme_id}"}
         return {
-            "id": theme_id, "name": theme["name"],
+            "id": theme_id, "name": theme["name"], "kind": theme["kind"],
             "parent_id": theme["parent_id"], "hidden": theme["hidden"],
             "total": len(ids), "owned_original": originals,
             "owned_replica": replicas,
@@ -260,11 +335,14 @@ class CatalogTree:
 
     def character_theme(self, theme_id: int | None) -> str | None:
         cursor = theme_id
+        candidate = None
         while cursor is not None:
+            if cursor in self.non_character_themes:
+                return None
             if cursor in self.character_themes:
-                return self.character_themes[cursor]
+                candidate = candidate or self.character_themes[cursor]
             cursor = self.themes[cursor]["parent_id"]
-        return None
+        return candidate
 
     def character_for(self, theme_id: int | None, fig_num: str) -> str | None:
         theme = self.character_theme(theme_id)
@@ -296,6 +374,13 @@ class CatalogTree:
                  for year, values in sorted(by_year.items())]
         characters = [summarize(values, name, "character", name)
                       for name, values in sorted(by_character.items()) if len(values) > 1]
+        if self.character_theme(theme_id):
+            rest = set().union(*(values for values in by_character.values() if len(values) == 1))
+            unknown = set(ids) - set().union(*by_character.values())
+            if rest:
+                characters.append(summarize(rest, "Reszta", "character", "__rest__"))
+            if unknown:
+                characters.append(summarize(unknown, "Pozostałe", "character", "__unknown__"))
         return years, characters
 
     def browse(self, theme_id: int | None, *, original: set[str], replica: set[str],
@@ -306,7 +391,19 @@ class CatalogTree:
         if year is not None:
             ids = {item for item in ids if self.first_year(theme_id, item) == year}
         if character is not None:
-            ids = {item for item in ids if self.character_for(theme_id, item) == character}
+            if character in {"__rest__", "__unknown__"} and self.character_theme(theme_id):
+                scope = self.figures_in(theme_id)
+                counts: dict[str, int] = defaultdict(int)
+                identities = {item: self.character_for(theme_id, item) for item in scope}
+                for identity in identities.values():
+                    if identity:
+                        counts[identity] += 1
+                ids = {item for item in ids if (
+                    identities[item] is None if character == "__unknown__"
+                    else identities[item] is not None and counts[identities[item]] == 1
+                )}
+            else:
+                ids = {item for item in ids if self.character_for(theme_id, item) == character}
         if filter_by == "owned":
             ids &= original | replica
         elif filter_by == "missing":

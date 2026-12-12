@@ -15,7 +15,13 @@ export function LibraryNavigation({ revision, language, onNavigate, active }: { 
   const [failed, setFailed] = useState(false);
   const [branchFailed, setBranchFailed] = useState(false);
   const [current, setCurrent] = useState(location.search);
+  const [activePath, setActivePath] = useState<number[]>([]);
   const pl = language === 'pl';
+  useEffect(() => {
+    const updatePath = (event: Event) => setActivePath((event as CustomEvent<number[]>).detail);
+    window.addEventListener('figdex:catalog-path', updatePath);
+    return () => window.removeEventListener('figdex:catalog-path', updatePath);
+  }, []);
   useEffect(() => {
     const update = () => setCurrent(location.search);
     window.addEventListener('popstate', update);
@@ -44,7 +50,7 @@ export function LibraryNavigation({ revision, language, onNavigate, active }: { 
     {all && <label className="tree-search"><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={pl ? 'Znajdź motyw…' : 'Find a theme…'} aria-label={pl ? 'Szukaj motywów w panelu' : 'Search sidebar themes'} /></label>}
     {failed && <p className="hint">{pl ? 'Motywy chwilowo niedostępne' : 'Themes temporarily unavailable'}</p>}
     {visible.map(folder => <div key={folder.id} className="library-tree-branch">
-      <div className={`tree-folder${isCurrent(folder.id) ? ' current' : ''}`}>
+      <div className={`tree-folder${isCurrent(folder.id) ? ' current' : active && activePath.includes(folder.id) ? ' ancestor' : ''}`}>
         <button className="tree-expand" aria-label={`${expanded === folder.id ? (pl ? 'Zwiń' : 'Collapse') : (pl ? 'Rozwiń' : 'Expand')}: ${folder.name}`} aria-expanded={expanded === folder.id} aria-controls={`theme-branch-${folder.id}`} onClick={() => { const next = expanded === folder.id ? null : folder.id; setExpanded(next); localStorage.setItem('figdex-expanded-theme', String(next ?? '')); }}>{expanded === folder.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
         <button className="tree-folder-name" aria-current={isCurrent(folder.id) ? 'page' : undefined} onClick={() => go(`?catalog=1&folder=${folder.id}`)}><span>{folder.name}</span><small>{folder.owned_original + folder.owned_replica} / {folder.total}</small></button>
       </div>

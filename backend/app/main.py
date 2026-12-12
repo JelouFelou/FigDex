@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from xml.etree import ElementTree
 
@@ -124,7 +125,7 @@ def create_app(
     catalog_image_limit = asyncio.Semaphore(4)
     catalog_image_cache: OrderedDict[str, bytes] = OrderedDict()
     artwork_image_limit = asyncio.Semaphore(4)
-    artwork_image_cache: OrderedDict[int, tuple[bytes, str]] = OrderedDict()
+    artwork_image_cache: OrderedDict[tuple[int, str], tuple[bytes, str]] = OrderedDict()
     last_provider_call = 0.0
 
     @asynccontextmanager
@@ -309,13 +310,18 @@ def create_app(
             return Response(optimized, media_type="image/webp")
 
     @app.get("/api/v1/catalog/artwork/{folder_id}")
-    async def catalog_folder_artwork(folder_id: int):
+    async def catalog_folder_artwork(
+        folder_id: int, variant: Literal["primary", "logo"] = "primary",
+    ):
         entry = artwork_for(folder_id)
+        if entry and variant == "logo":
+            entry = entry.get("fallback_logo")
         if entry is None:
             raise HTTPException(404, "artwork_not_found")
-        cached = artwork_image_cache.get(folder_id)
+        cache_key = (folder_id, variant)
+        cached = artwork_image_cache.get(cache_key)
         if cached is not None:
-            artwork_image_cache.move_to_end(folder_id)
+            artwork_image_cache.move_to_end(cache_key)
             data, mime = cached
         else:
             async with artwork_image_limit:
@@ -327,15 +333,21 @@ def create_app(
                         async with client.stream("GET", entry["image_url"]) as source:
                             source.raise_for_status()
                             mime = source.headers.get("content-type", "").split(";")[0]
-                            expected = ("image/svg+xml" if entry["image_url"].endswith(".svg")
-                                        else "image/webp" if entry["image_url"].endswith(".webp")
+                            suffix = urlparse(entry["image_url"]).path.lower()
+                            expected = ("image/svg+xml" if suffix.endswith(".svg")
+                                        else "image/webp" if suffix.endswith(".webp")
+                                        else "image/jpeg" if suffix.endswith((".jpg", ".jpeg"))
                                         else "image/png")
+                            expected = entry.get("media_type", expected)
+                            if expected not in {"image/svg+xml", "image/png", "image/webp",
+                                                "image/jpeg"}:
+                                raise ValueError("artwork_type_invalid")
                             if mime != expected:
                                 raise ValueError("artwork_type_invalid")
                             content = bytearray()
                             async for chunk in source.aiter_bytes():
                                 content.extend(chunk)
-                                if len(content) > 1_000_000:
+                                if len(content) > 8_000_000:
                                     raise ValueError("artwork_too_large")
                     data = bytes(content)
                     if mime == "image/svg+xml":
@@ -351,7 +363,8 @@ def create_app(
                             raise ValueError("artwork_svg_unsafe")
                     else:
                         with Image.open(io.BytesIO(data)) as image:
-                            expected_format = "WEBP" if mime == "image/webp" else "PNG"
+                            expected_format = {"image/webp": "WEBP", "image/png": "PNG",
+                                               "image/jpeg": "JPEG"}[mime]
                             if (image.format != expected_format or image.width < 50
                                     or image.height < 50):
                                 raise ValueError("artwork_png_invalid")
@@ -359,8 +372,9 @@ def create_app(
                 except (httpx.HTTPError, OSError, ValueError,
                         ElementTree.ParseError, UnidentifiedImageError) as exc:
                     raise HTTPException(502, "artwork_unavailable") from exc
-                artwork_image_cache[folder_id] = (data, mime)
-                if len(artwork_image_cache) > 32:
+                artwork_image_cache[cache_key] = (data, mime)
+                while len(artwork_image_cache) > 32 or sum(
+                        len(value[0]) for value in artwork_image_cache.values()) > 48_000_000:
                     artwork_image_cache.popitem(last=False)
         return Response(data, media_type=mime, headers={
             "Cache-Control": "private, max-age=3600",
@@ -419,6 +433,13 @@ def create_app(
                 ))
             else:
                 def child_order(item):
+                    if folder_id is not None and tree.themes[folder_id]["name"] == "Ninjago":
+                        from app.catalog_series import SERIES_BASE
+                        if SERIES_BASE < item["id"] <= SERIES_BASE + 99:
+                            order = tree.series_order.get(item["id"], item["year_from"] or 9998)
+                            if item["id"] == SERIES_BASE + 99:
+                                order = 9999
+                            return (order, 0, item["id"] - SERIES_BASE, "", item["id"])
                     first_year = item["year_from"] if item["year_from"] is not None else 9999
                     numbered = re.match(r"^Series (\d+) Minifigures$", item["name"])
                     return (first_year, 0 if numbered else 1,

@@ -1,0 +1,1376 @@
+{
+  "Ninjago": {
+    "characters": [
+      "Jay",
+      "Kai",
+      "Cole",
+      "Zane",
+      "Lloyd",
+      "Nya",
+      "Arin",
+      "Sora",
+      "Wu",
+      "P.I.X.A.L.",
+      "Garmadon",
+      "Morro",
+      "Harumi",
+      "Skylor",
+      "Dareth",
+      "Ronin",
+      "Akita",
+      "Aspheera",
+      "Acronix",
+      "Krux",
+      "Chen",
+      "Clouse",
+      "Pythor",
+      "Skales",
+      "Fangtom",
+      "Fangdam",
+      "Acidicus",
+      "Kozu",
+      "Overlord",
+      "Nindroid",
+      "General Cryptor",
+      "Captain Soto",
+      "Master Yang",
+      "Nelson",
+      "Jordana",
+      "Lord Ras",
+      "Rapton",
+      "Wyldfyre",
+      "Euphrasia",
+      "Cinder",
+      "Nokt",
+      "Rox",
+      "Frak",
+      "Zarkt",
+      "Drix",
+      "Zippy",
+      "Vex",
+      "Sons of Garmadon Biker",
+      "Ghost Warrior",
+      "Serpentine Warrior",
+      "Wyplash",
+      "Frakjaw",
+      "Misako",
+      "Bonezai",
+      "Kruncha",
+      "Chopov",
+      "Krazi",
+      "Nuckal",
+      "Ray",
+      "Maya",
+      "Cyren",
+      "Miss Demeanor",
+      "Doubloon",
+      "Jet Jack",
+      "Mira",
+      "Glutinous",
+      "Eyezor",
+      "Sqiffy",
+      "The Mechanic",
+      "Ultra Violet",
+      "Spitta",
+      "Richie",
+      "Unagami",
+      "Clutch Powers",
+      "Lasha",
+      "Flintlocke",
+      "Mezmo",
+      "Hausner",
+      "General Vangelis",
+      "Mystake",
+      "Empress Beatrix",
+      "Daddy No Legs",
+      "Faith",
+      "Jin",
+      "Scott",
+      "Clancee",
+      "Skull Sorcerer",
+      "Nadakhan",
+      "Edna Walker",
+      "Ed Walker",
+      "Vinny Folson",
+      "Jacob Pevsner",
+      "Tox",
+      "Ash",
+      "Griffin Turner",
+      "Bolobo",
+      "Chamille",
+      "Karlof",
+      "Neuro",
+      "Paleman",
+      "Shade",
+      "Gravis",
+      "Skalidor",
+      "Fang-Suei",
+      "Skales Jr.",
+      "Chokun",
+      "Bytar",
+      "Snappa",
+      "Slithraa",
+      "Fangpyre",
+      "Wu Bot",
+      "Bansha",
+      "Ghoultar",
+      "Wrayth",
+      "Soul Archer",
+      "Nindroid Warrior",
+      "Nindroid Drone",
+      "Wolf Mask Warrior",
+      "Spectral Dragonian Warrior",
+      "Stone Army Scout",
+      "Boa Destructor",
+      "Cobra Mechanic",
+      "Imperium Droid",
+      "Dragonian Warrior",
+      "Bone King",
+      "Crystal King",
+      "Shark Army Thug",
+      "Blizzard Samurai",
+      "Imperium Commander",
+      "Viper Flyer",
+      "Temple Guard",
+      "Pyro Slayer",
+      "Pyro Whipper",
+      "Oni Warrior",
+      "Oni Villain",
+      "Blizzard Archer",
+      "Bone Guard",
+      "Dragonian Scout",
+      "Sky Pirate"
+    ],
+    "aliases": {
+      "Wu": [
+        "Sensei Wu",
+        "Master Wu",
+        "Teen Wu",
+        "Young Wu",
+        "Dragon Master / Master Wu"
+      ],
+      "P.I.X.A.L.": [
+        "P.I.X.A.L",
+        "Pixal",
+        "Samurai X (P.I.X.A.L)",
+        "Samurai X (P.I.X.A.L.)"
+      ],
+      "Nya": [
+        "Samurai X / Nya",
+        "Samurai X (Nya)"
+      ],
+      "Zane": [
+        "Titanium Zane",
+        "Ice Emperor (Zane)"
+      ],
+      "Jay": [
+        "NRG Jay",
+        "Jay Walker"
+      ],
+      "Garmadon": [
+        "Lord Garmadon",
+        "Sensei Garmadon"
+      ],
+      "Pythor": [
+        "Pythor P. Chumsworth"
+      ],
+      "Kozu": [
+        "General Kozu"
+      ],
+      "Nelson": [
+        "Lil' Nelson"
+      ],
+      "Faith": [
+        "Heavy Metal / Faith"
+      ],
+      "Bansha": [
+        "Ghost Blade Master Bansha"
+      ],
+      "Ghoultar": [
+        "Ghost Scythe Master Ghoultar"
+      ],
+      "Wrayth": [
+        "Ghost Chain Master Wrayth"
+      ],
+      "Soul Archer": [
+        "Ghost Bow Master Soul Archer"
+      ]
+    }
+  },
+  "Star Wars": {
+    "characters": [
+      "Anakin Skywalker",
+      "Darth Vader",
+      "Padmé Amidala",
+      "Obi-Wan Kenobi",
+      "Luke Skywalker",
+      "Han Solo",
+      "Princess Leia",
+      "Chewbacca",
+      "Yoda",
+      "R2-D2",
+      "C-3PO",
+      "Boba Fett",
+      "Jango Fett",
+      "Ahsoka Tano",
+      "Darth Maul",
+      "Count Dooku",
+      "General Grievous",
+      "Mace Windu",
+      "Qui-Gon Jinn",
+      "Palpatine",
+      "Rey",
+      "Finn",
+      "Poe Dameron",
+      "Kylo Ren",
+      "General Hux",
+      "Captain Phasma",
+      "Din Djarin",
+      "Grogu",
+      "Bo-Katan Kryze",
+      "Sabine Wren",
+      "Hera Syndulla",
+      "Ezra Bridger",
+      "Kanan Jarrus",
+      "Chopper",
+      "Grand Admiral Thrawn",
+      "Grand Moff Tarkin",
+      "Admiral Ackbar",
+      "Lando Calrissian",
+      "Wicket",
+      "Jawa",
+      "Tusken Raider",
+      "Battle Droid",
+      "Super Battle Droid",
+      "Clone Troopers",
+      "Stormtroopers",
+      "Snowtroopers",
+      "Scout Troopers",
+      "Imperial Officer",
+      "Rebel Trooper",
+      "Captain Rex",
+      "Commander Cody",
+      "Commander Wolffe",
+      "Commander Gree",
+      "Commander Neyo",
+      "Commander Bly",
+      "Commander Fox",
+      "Commander Bacara",
+      "Commander Doom",
+      "Commander Thorn",
+      "Commander Appo",
+      "Captain Vaughn",
+      "Fives",
+      "Echo",
+      "Lieutenant Razor",
+      "Commander Hammer",
+      "Captain Jag",
+      "Captain Keeli",
+      "K-2SO",
+      "Cassian Andor",
+      "Jyn Erso",
+      "IG-11",
+      "IG-88",
+      "Bossk",
+      "Dengar",
+      "Zuckuss",
+      "4-LOM",
+      "Paz Vizsla",
+      "The Armorer",
+      "Cara Dune",
+      "Fennec Shand",
+      "Cad Bane",
+      "Hondo Ohnaka",
+      "Watto",
+      "Sebulba",
+      "Jabba the Hutt",
+      "Salacious B. Crumb",
+      "Bib Fortuna",
+      "Bail Organa",
+      "Mon Mothma",
+      "Asajj Ventress",
+      "Barriss Offee",
+      "Kit Fisto",
+      "Plo Koon",
+      "Shaak Ti",
+      "Aayla Secura",
+      "Luminara Unduli",
+      "Ki-Adi-Mundi",
+      "Quinlan Vos",
+      "Quarrie",
+      "Nien Nunb",
+      "Seb",
+      "Young Han Solo",
+      "Qi'ra",
+      "Dryden Vos",
+      "Enfys Nest",
+      "Zam Wesell",
+      "Sith Trooper",
+      "Imperial Guard",
+      "Greedo",
+      "Moff Gideon",
+      "Lobot",
+      "BB-8",
+      "Wedge Antilles",
+      "Dak Ralter",
+      "Dutch Vander",
+      "Biggs Darklighter",
+      "Captain Antilles",
+      "Kithaba",
+      "Embo",
+      "Jedi Bob",
+      "Saesee Tiin",
+      "Paploo",
+      "Nute Gunray",
+      "General Dodonna",
+      "Morgan Elsbeth",
+      "Tobias Beckett",
+      "Rose Tico",
+      "Owen Lars",
+      "Beru Lars",
+      "Ten Numb",
+      "Crix Madine",
+      "Temmin Wexley",
+      "Commander Gregor",
+      "R4-P17",
+      "R5-D4",
+      "Sandtroopers",
+      "TIE Pilots",
+      "Resistance Troopers",
+      "Droideka",
+      "AT-AT Drivers",
+      "Imperial Probe Droids",
+      "GNK Power Droids",
+      "Dwarf Spider Droids",
+      "Imperial Gunners",
+      "Mouse Droids",
+      "Royal Guards",
+      "Rebel Ground Crew",
+      "Imperial Crew",
+      "Imperial Shuttle Pilots",
+      "Bespin Guards",
+      "AT-ST Drivers",
+      "Geonosians",
+      "Gamorrean Guards",
+      "Pit Droids",
+      "Interrogation Droids",
+      "Gungan Warriors",
+      "Naboo Fighter Pilots",
+      "Mandalorian Warriors",
+      "Elite Praetorian Guards",
+      "Death Star Troopers",
+      "Senate Commandos",
+      "Ugnaughts",
+      "Klatooinian Raiders",
+      "Wookiees",
+      "Commando Droids",
+      "Mandalorian Super Commandos",
+      "Grand Inquisitor",
+      "Fifth Brother",
+      "Seventh Sister",
+      "Eighth Brother"
+    ],
+    "aliases": {
+      "Padmé Amidala": [
+        "Padme Amidala",
+        "Padme Naberrie",
+        "Queen Amidala"
+      ],
+      "Obi-Wan Kenobi": [
+        "Ben Kenobi"
+      ],
+      "Palpatine": [
+        "Emperor Palpatine",
+        "Chancellor Palpatine",
+        "Darth Sidious"
+      ],
+      "Princess Leia": [
+        "Leia Organa",
+        "Leia",
+        "General Leia"
+      ],
+      "Din Djarin": [
+        "The Mandalorian",
+        "Mandalorian / Din Djarin"
+      ],
+      "Grogu": [
+        "The Child",
+        "Baby Yoda"
+      ],
+      "Captain Rex": [
+        "Commander Rex",
+        "Clone Captain Rex",
+        "Clone Commander Rex"
+      ],
+      "Chopper": [
+        "C1-10P",
+        "C1-10P / Chopper",
+        "Astromech Droid, C1-10P"
+      ],
+      "R2-D2": [
+        "Astromech Droid, R2-D2"
+      ],
+      "R4-P17": [
+        "Astromech Droid, R4-P17"
+      ],
+      "R5-D4": [
+        "Astromech Droid, R5-D4"
+      ],
+      "Grand Moff Tarkin": [
+        "Grand Moff Wilhuff Tarkin"
+      ],
+      "General Maximilian Veers": [
+        "General Maximillian Veers"
+      ],
+      "Commander Gregor": [
+        "Clone Commander Gregor"
+      ],
+      "Snowtroopers": [
+        "Snowtrooper",
+        "Imperial Remnant Snowtrooper"
+      ],
+      "Scout Troopers": [
+        "Scout Trooper"
+      ],
+      "Sandtroopers": [
+        "Sandtrooper",
+        "Sandtrooper Squad Leader / Captain",
+        "Sandtrooper Sergeant"
+      ],
+      "TIE Pilots": [
+        "TIE Pilot"
+      ],
+      "Resistance Troopers": [
+        "Resistance Soldier"
+      ],
+      "Droideka": [
+        "Droideka / Destroyer Droid"
+      ],
+      "AT-AT Drivers": [
+        "AT-AT Driver"
+      ],
+      "Imperial Probe Droids": [
+        "Imperial Probe Droid"
+      ],
+      "GNK Power Droids": [
+        "GNK Power Droid"
+      ],
+      "Dwarf Spider Droids": [
+        "Dwarf Spider Droid"
+      ],
+      "Imperial Gunners": [
+        "Imperial Gunner"
+      ],
+      "Mouse Droids": [
+        "Mouse Droid"
+      ],
+      "Royal Guards": [
+        "Royal Guard"
+      ],
+      "Battle Droid": [
+        "Battle Droid Pilot",
+        "Battle Droid Commander",
+        "Battle Droid Security"
+      ],
+      "Rebel Ground Crew": [
+        "Rebel Technician / Ground Crew"
+      ],
+      "Imperial Shuttle Pilots": [
+        "Imperial Shuttle Pilot"
+      ],
+      "Bespin Guards": [
+        "Bespin Guard"
+      ],
+      "AT-ST Drivers": [
+        "AT-ST Driver",
+        "Imperial AT-ST Driver"
+      ],
+      "Geonosians": [
+        "Geonosian"
+      ],
+      "Gamorrean Guards": [
+        "Gamorrean Guard"
+      ],
+      "Pit Droids": [
+        "Pit Droid"
+      ],
+      "Interrogation Droids": [
+        "Interrogation Droid"
+      ],
+      "Gungan Warriors": [
+        "Gungan Warrior"
+      ],
+      "Naboo Fighter Pilots": [
+        "Naboo Fighter Pilot"
+      ],
+      "Mandalorian Warriors": [
+        "Mandalorian Warrior",
+        "Mandalorian Tribe Warrior"
+      ],
+      "Elite Praetorian Guards": [
+        "Elite Praetorian Guard"
+      ],
+      "Death Star Troopers": [
+        "Death Star Trooper"
+      ],
+      "Senate Commandos": [
+        "Senate Commando",
+        "Senate Commando Captain"
+      ],
+      "Ugnaughts": [
+        "Ugnaught"
+      ],
+      "Klatooinian Raiders": [
+        "Klatooinian Raider"
+      ],
+      "Wookiees": [
+        "Wookiee",
+        "Wookiee Warrior"
+      ],
+      "Commando Droids": [
+        "Commando Droid"
+      ],
+      "Mandalorian Super Commandos": [
+        "Mandalorian Super Commando"
+      ],
+      "Fifth Brother": [
+        "Imperial Inquisitor Fifth Brother"
+      ],
+      "Temmin Wexley": [
+        "Temmin 'Snap' Wexley / Resistance Pilot"
+      ]
+    }
+  },
+  "Super Heroes Marvel": {
+    "characters": [
+      "Spider-Man",
+      "Captain America",
+      "Hulk",
+      "Thor",
+      "Doctor Octopus",
+      "Green Goblin",
+      "Thanos",
+      "Black Widow",
+      "Black Panther",
+      "Iron Man",
+      "Rocket Raccoon",
+      "Star-Lord",
+      "Venom",
+      "War Machine",
+      "Hawkeye",
+      "Captain Marvel",
+      "Ghost-Spider",
+      "Wolverine",
+      "Loki",
+      "Falcon",
+      "Magneto",
+      "Mary Jane",
+      "Mysterio",
+      "Nick Fury",
+      "Scarlet Witch",
+      "Ant-Man",
+      "Aunt May",
+      "Carnage",
+      "Doctor Strange",
+      "Sandman",
+      "Vulture",
+      "Drax",
+      "Electro",
+      "Gamora",
+      "Ghost Rider",
+      "Pepper Potts",
+      "Red Skull",
+      "Rhino",
+      "Shuri",
+      "Miles Morales",
+      "Ultron",
+      "Winter Soldier",
+      "Anti-Venom",
+      "Cyclops",
+      "Groot",
+      "Iron Spider",
+      "Korg",
+      "MJ",
+      "Mantis",
+      "Maria Hill",
+      "Ms. Marvel",
+      "Okoye",
+      "Red Hulk",
+      "Scorpion",
+      "Spider-Woman",
+      "Taskmaster",
+      "Valkyrie",
+      "Vision",
+      "Wong",
+      "Agent Coulson",
+      "Aldrich Killian",
+      "Bruce Banner",
+      "Ebony Maw",
+      "Harry Osborn",
+      "Hobgoblin",
+      "Jean Grey",
+      "Miek",
+      "Nakia",
+      "Ned Leeds",
+      "Norman Osborn",
+      "Professor Charles Xavier",
+      "Quicksilver",
+      "Mr. Fantastic",
+      "Scarlet Spider",
+      "Spider-Girl",
+      "Spider-Man 2099",
+      "Storm",
+      "The Mandarin",
+      "The Thing",
+      "Wasp",
+      "Chitauri",
+      "Outrider",
+      "AIM Agent",
+      "HYDRA Henchman",
+      "Hydra Trooper",
+      "SHIELD Agent",
+      "Iron Legion",
+      "Ultron Sentry",
+      "Doctor Doom",
+      "Iron Patriot",
+      "J. Jonah Jameson",
+      "Nebula",
+      "Dum-E",
+      "Iron Spider-Man"
+    ],
+    "aliases": {
+      "Doctor Octopus": [
+        "Dr. Octopus",
+        "Doc Ock",
+        "Dr. Octopus / Doc Ock",
+        "Doctor Octopus / Doc Ock"
+      ],
+      "Doctor Doom": [
+        "Dr. Doom"
+      ],
+      "Ghost-Spider": [
+        "Ghost-Spider / Spider-Gwen",
+        "Gwen Stacy / Ghost-Spider",
+        "Gwen Stacy / Spider-Gwen",
+        "Spider-Gwen"
+      ],
+      "Miles Morales": [
+        "Spin / Spider-Man",
+        "Spider-Man / Miles Morales"
+      ],
+      "Spider-Man": [
+        "Peter Parker",
+        "Spider-Man / Peter Parker"
+      ],
+      "Iron Man": [
+        "Tony Stark",
+        "Tony Stark Transforming into Iron Man"
+      ],
+      "The Thing": [
+        "The Thing / Benjamin Grimm"
+      ],
+      "Mr. Fantastic": [
+        "Reed Richards / Mr. Fantastic"
+      ],
+      "Wasp": [
+        "The Wasp"
+      ]
+    }
+  },
+  "Super Heroes DC": {
+    "characters": [
+      "Batman",
+      "The Joker",
+      "Robin",
+      "Harley Quinn",
+      "Superman",
+      "Catwoman",
+      "Mr. Freeze",
+      "The Penguin",
+      "The Riddler",
+      "Wonder Woman",
+      "Alfred Pennyworth",
+      "Bane",
+      "Batgirl",
+      "Lex Luthor",
+      "Nightwing",
+      "Poison Ivy",
+      "Scarecrow",
+      "Two-Face",
+      "Aquaman",
+      "The Flash",
+      "Killer Croc",
+      "Shazam",
+      "Cheetah",
+      "Commissioner James Gordon",
+      "Cyborg",
+      "Green Arrow",
+      "Parademon",
+      "Batwoman",
+      "Bizarro",
+      "Black Manta",
+      "Brainiac",
+      "Captain Boomerang",
+      "Captain Cold",
+      "General Zod",
+      "Green Lantern",
+      "Killer Moth",
+      "Lois Lane",
+      "Man-Bat",
+      "Martian Manhunter",
+      "Supergirl",
+      "Talon",
+      "GCPD Officer",
+      "Arkham Asylum Guard",
+      "LexCorp Henchman",
+      "Barbara Gordon",
+      "Dick Grayson"
+    ],
+    "aliases": {
+      "Batman": [
+        "Bruce Wayne"
+      ],
+      "The Joker": [
+        "Joker"
+      ],
+      "The Flash": [
+        "Flash"
+      ],
+      "Harley Quinn": [
+        "Dr. Harleen Quinzel"
+      ]
+    }
+  },
+  "Harry Potter": {
+    "characters": [
+      "Harry Potter",
+      "Hermione Granger",
+      "Ron Weasley",
+      "Draco Malfoy",
+      "Albus Dumbledore",
+      "Neville Longbottom",
+      "Ginny Weasley",
+      "Luna Lovegood",
+      "Minerva McGonagall",
+      "Severus Snape",
+      "Rubeus Hagrid",
+      "Lucius Malfoy",
+      "Remus Lupin",
+      "Sirius Black",
+      "Voldemort",
+      "Cho Chang",
+      "Viktor Krum",
+      "Argus Filch",
+      "Arthur Weasley",
+      "Molly Weasley",
+      "Gilderoy Lockhart",
+      "Bellatrix Lestrange",
+      "Cedric Diggory",
+      "Dobby",
+      "Fleur Delacour",
+      "Fred Weasley",
+      "Garrick Ollivander",
+      "George Weasley",
+      "Madame Hooch",
+      "Peter Pettigrew",
+      "Quirinus Quirrell",
+      "Stan Shunpike",
+      "Alastor Moody",
+      "Cornelius Fudge",
+      "Dean Thomas",
+      "Ernie Prang",
+      "Fenrir Greyback",
+      "Madame Maxime",
+      "Marcus Flint",
+      "Narcissa Malfoy",
+      "Nearly Headless Nick",
+      "Nymphadora Tonks",
+      "Oliver Wood",
+      "Dolores Umbridge",
+      "Filius Flitwick",
+      "Seamus Finnigan",
+      "Tom Riddle",
+      "Vernon Dursley",
+      "Aunt Marge Dursley",
+      "Blaise Zabini",
+      "Dudley Dursley",
+      "Gregory Goyle",
+      "Hannah Abbott",
+      "Horace Slughorn",
+      "Katie Bell",
+      "Kingsley Shacklebolt",
+      "Lavender Brown",
+      "Lee Jordan",
+      "Madam Rosmerta",
+      "Pansy Parkinson",
+      "Percy Weasley",
+      "Petunia Dursley",
+      "Igor Karkaroff",
+      "Pomona Sprout",
+      "Sybill Trelawney",
+      "Susan Bones",
+      "The Grey Lady",
+      "Trolley Witch",
+      "Newt Scamander",
+      "Tina Goldstein",
+      "Queenie Goldstein",
+      "Jacob Kowalski",
+      "Goblin",
+      "Death Eater",
+      "Dementor",
+      "Troll"
+    ],
+    "aliases": {
+      "Minerva McGonagall": [
+        "Professor Minerva McGonagall"
+      ],
+      "Severus Snape": [
+        "Professor Severus Snape"
+      ],
+      "Gilderoy Lockhart": [
+        "Professor Gilderoy Lockhart"
+      ],
+      "Quirinus Quirrell": [
+        "Professor Quirinus Quirrell"
+      ],
+      "Dolores Umbridge": [
+        "Professor Dolores Umbridge"
+      ],
+      "Filius Flitwick": [
+        "Professor Filius Flitwick"
+      ],
+      "Igor Karkaroff": [
+        "Professor Igor Karkaroff"
+      ],
+      "Pomona Sprout": [
+        "Professor Pomona Sprout"
+      ],
+      "Sybill Trelawney": [
+        "Professor Sybill Trelawney"
+      ],
+      "Alastor Moody": [
+        "Alastor Mad-Eye Moody"
+      ],
+      "Harry Potter": [
+        "Albert Runcorn / Harry Potter",
+        "Gregory Goyle / Harry Potter"
+      ],
+      "Ron Weasley": [
+        "Vincent Crabbe / Ron Weasley"
+      ]
+    }
+  },
+  "Legends of Chima": {
+    "characters": [
+      "Cragger",
+      "Worriz",
+      "Eris",
+      "Laval",
+      "Gorzan",
+      "Razar",
+      "Voom Voom",
+      "Vornon",
+      "Crug",
+      "Iceklaw",
+      "Lagravis",
+      "Lennox",
+      "Crominus",
+      "Ewald",
+      "Ewar",
+      "Flinx",
+      "Fluminox",
+      "Frax",
+      "Grumlo",
+      "Icepaw",
+      "Lavertus",
+      "Li'Ella",
+      "Longtooth",
+      "Lundor",
+      "Maula",
+      "Mottrot",
+      "Rawzom",
+      "Razcal",
+      "Rinona",
+      "Rogon",
+      "Sir Fangar",
+      "Stealthor",
+      "Strainor",
+      "Sykor",
+      "Tormak",
+      "Vardy",
+      "Wakz",
+      "Wilhurt",
+      "Crocodile Warrior",
+      "Ice Bear Warrior",
+      "Saber-Tooth Tiger Warrior"
+    ],
+    "aliases": {}
+  },
+  "Nexo Knights": {
+    "characters": [
+      "Aaron Fox",
+      "Clay Moorington",
+      "Lance Richmond",
+      "Macy Halbert",
+      "Robin Underwood",
+      "Axl",
+      "Jestro",
+      "Ava Prentis",
+      "Merlok",
+      "King Halbert",
+      "Queen Halbert",
+      "Beast Master",
+      "General Magmar",
+      "Monstrox",
+      "Ruina",
+      "Lavagaria",
+      "Aaron Bot",
+      "Axl Bot",
+      "Clay Bot",
+      "Lance Bot",
+      "Macy Bot",
+      "Crust Smasher",
+      "Scurrier",
+      "Stone Stomper",
+      "Ash Attacker",
+      "Flame Thrower",
+      "Gargoyle",
+      "Royal Soldier",
+      "Nexo Knight Soldier",
+      "King's Guard"
+    ],
+    "aliases": {}
+  },
+  "Monkie Kid": {
+    "characters": [
+      "Monkie Kid",
+      "Mei",
+      "Pigsy",
+      "Monkey King",
+      "Sandy",
+      "Macaque",
+      "Tang",
+      "Red Son",
+      "Nezha",
+      "Spider Queen",
+      "White Bone Demon",
+      "Dragon of the East",
+      "Gold Horn Demon",
+      "Silver Horn Demon",
+      "Syntax",
+      "The Golden-Winged Eagle",
+      "Azure Lion",
+      "Yellowtusk",
+      "Peng",
+      "Princess Iron Fan",
+      "Demon Bull King",
+      "Jin",
+      "Yin",
+      "Scorpion Queen",
+      "Erlang Shen",
+      "Chang'e",
+      "Mr. Tang",
+      "General Ironclad"
+    ],
+    "aliases": {
+      "Tang": [
+        "Mr Tang",
+        "Mr. Tang"
+      ],
+      "Monkey King": [
+        "Monkie King",
+        "Apprentice Monkey King",
+        "Baby Monkey King",
+        "Battle Monkey King"
+      ],
+      "Macaque": [
+        "Evil Macaque"
+      ]
+    }
+  },
+  "Dreamzzz": {
+    "characters": [
+      "Mateo",
+      "Izzie",
+      "Cooper",
+      "Logan",
+      "Zoey",
+      "Mr. Oz",
+      "Albert",
+      "Arika",
+      "Astrid",
+      "Dizzy",
+      "Doey",
+      "Dooper",
+      "Mrs. Castillo",
+      "Never Witch",
+      "Z-Blob",
+      "Night Hunter",
+      "Nightmare King",
+      "Sneak",
+      "Snivel",
+      "Susan",
+      "Dreamling",
+      "Grimspawn",
+      "Cyber Brain Spider",
+      "Cyberling"
+    ],
+    "aliases": {}
+  },
+  "The Hobbit and Lord of the Rings": {
+    "characters": [
+      "Bilbo Baggins",
+      "Frodo Baggins",
+      "Samwise Gamgee",
+      "Gandalf",
+      "Aragorn",
+      "Legolas",
+      "Gimli",
+      "Bard the Bowman",
+      "Elrond",
+      "Thorin Oakenshield",
+      "Azog",
+      "Balin the Dwarf",
+      "Dwalin the Dwarf",
+      "Fili the Dwarf",
+      "Gollum",
+      "Kili the Dwarf",
+      "Saruman",
+      "Tauriel",
+      "Bofur the Dwarf",
+      "Bombur the Dwarf",
+      "Bard",
+      "Galadriel",
+      "Arwen",
+      "Boromir",
+      "Merry",
+      "Pippin",
+      "Radagast",
+      "Witch-king",
+      "Gundabad Orc",
+      "Uruk-Hai",
+      "Hunter Orc",
+      "Mordor Orc",
+      "Goblin Soldier",
+      "Lake-town Guard",
+      "Mirkwood Elf Guard"
+    ],
+    "aliases": {
+      "Gandalf": [
+        "Gandalf The Grey",
+        "Gandalf the White"
+      ],
+      "Merry": [
+        "Meriadoc Brandybuck"
+      ],
+      "Pippin": [
+        "Peregrin Took"
+      ]
+    }
+  },
+  "Friends": {
+    "characters": [
+      "Stephanie",
+      "Mia",
+      "Emma",
+      "Olivia",
+      "Andrea",
+      "Liann",
+      "Aliya",
+      "Paisley",
+      "Nova",
+      "Autumn",
+      "Leo",
+      "Zac",
+      "Olly",
+      "Zobo",
+      "Livi",
+      "Maya",
+      "River",
+      "Alba",
+      "Ella",
+      "Julian"
+    ],
+    "aliases": {}
+  },
+  "Elves": {
+    "characters": [
+      "Emily Jones",
+      "Naida Riverheart",
+      "Aira Windwhistler",
+      "Azari Firedancer",
+      "Farran Leafshade",
+      "Goblin King",
+      "Noctura",
+      "Sophie Jones"
+    ],
+    "aliases": {}
+  },
+  "Hidden Side": {
+    "characters": [
+      "Jack Davids",
+      "Parker L. Jackson",
+      "Douglas Elton",
+      "Chef Enzo",
+      "Dwayne",
+      "J.B. Watt",
+      "Joey",
+      "Pete Peterson",
+      "Scott Francis",
+      "Vaughn Geist",
+      "Shadow Walker"
+    ],
+    "aliases": {
+      "Douglas Elton": [
+        "Douglas Elton / El Fuego",
+        "El Fuego"
+      ]
+    }
+  },
+  "The LEGO Movie": {
+    "characters": [
+      "Emmet",
+      "Lucy",
+      "Wyldstyle",
+      "Benny",
+      "Batman",
+      "President Business",
+      "Lord Business",
+      "Vitruvius",
+      "Unikitty",
+      "Rex Dangervest",
+      "MetalBeard",
+      "Bad Cop",
+      "Good Cop",
+      "Sweet Mayhem",
+      "General Mayhem",
+      "Queen Watevra Wa'Nabi"
+    ],
+    "aliases": {
+      "Lucy": [
+        "Wyldstyle"
+      ],
+      "Emmet": [
+        "Emmet Brickowski"
+      ]
+    }
+  },
+  "Teenage Mutant Ninja Turtles": {
+    "characters": [
+      "Leonardo",
+      "Raphael",
+      "Donatello",
+      "Michelangelo",
+      "April O'Neil",
+      "Splinter",
+      "Shredder",
+      "Karai",
+      "Foot Soldier"
+    ],
+    "aliases": {}
+  },
+  "Jurassic World": {
+    "characters": [
+      "Owen Grady",
+      "Claire Dearing",
+      "Alan Grant",
+      "Ellie Sattler",
+      "Ian Malcolm",
+      "Maisie Lockwood",
+      "Henry Wu",
+      "Robert Muldoon",
+      "Dennis Nedry",
+      "Lex Murphy",
+      "Tim Murphy"
+    ],
+    "aliases": {}
+  },
+  "Sonic The Hedgehog": {
+    "characters": [
+      "Sonic",
+      "Tails",
+      "Knuckles",
+      "Amy",
+      "Shadow",
+      "Dr. Eggman",
+      "Super Sonic",
+      "Metal Sonic",
+      "Rouge"
+    ],
+    "aliases": {}
+  },
+  "Disney": {
+    "characters": [
+      "Mickey Mouse",
+      "Minnie Mouse",
+      "Donald Duck",
+      "Daisy Duck",
+      "Goofy",
+      "Scrooge McDuck",
+      "Elsa",
+      "Anna",
+      "Olaf",
+      "Ariel",
+      "Belle",
+      "Cinderella",
+      "Aurora",
+      "Snow White",
+      "Jasmine",
+      "Aladdin",
+      "Rapunzel",
+      "Moana",
+      "Mulan",
+      "Maleficent",
+      "Ursula",
+      "Peter Pan",
+      "Tinker Bell",
+      "Stitch",
+      "Buzz Lightyear",
+      "Woody",
+      "Jessie",
+      "Jack Sparrow",
+      "Barbossa",
+      "Will Turner",
+      "Elizabeth Swann",
+      "Frozone",
+      "Mr. Incredible",
+      "Elastigirl",
+      "Violet",
+      "Dash"
+    ],
+    "aliases": {}
+  },
+  "Indiana Jones": {
+    "characters": [
+      "Indiana Jones",
+      "Henry Jones",
+      "Marion Ravenwood",
+      "Willie Scott",
+      "Short Round",
+      "Sallah",
+      "Mutt Williams",
+      "Irina Spalko",
+      "Henry Jones Sr."
+    ],
+    "aliases": {}
+  },
+  "Scooby-Doo": {
+    "characters": [
+      "Scooby-Doo",
+      "Shaggy",
+      "Fred",
+      "Daphne",
+      "Velma"
+    ],
+    "aliases": {}
+  },
+  "Ghostbusters": {
+    "characters": [
+      "Peter Venkman",
+      "Ray Stantz",
+      "Egon Spengler",
+      "Winston Zeddemore",
+      "Dana Barrett",
+      "Louis Tully",
+      "Slimer"
+    ],
+    "aliases": {}
+  },
+  "Avatar": {
+    "characters": [
+      "Jake Sully",
+      "Neytiri",
+      "Kiri",
+      "Lo'ak",
+      "Tuk",
+      "Tsireya",
+      "Tonowari",
+      "Ronal",
+      "Colonel Miles Quaritch",
+      "Spider"
+    ],
+    "aliases": {}
+  },
+  "One Piece": {
+    "characters": [
+      "Monkey D. Luffy",
+      "Roronoa Zoro",
+      "Nami",
+      "Usopp",
+      "Sanji",
+      "Buggy",
+      "Arlong",
+      "Shanks",
+      "Koby",
+      "Dracule Mihawk"
+    ],
+    "aliases": {}
+  },
+  "Fortnite": {
+    "characters": [
+      "Peely",
+      "Fishstick",
+      "Raven",
+      "Cuddle Team Leader",
+      "Brite Bomber",
+      "Drift",
+      "Jonesy",
+      "Meowscles"
+    ],
+    "aliases": {}
+  },
+  "SpongeBob SquarePants": {
+    "characters": [
+      "SpongeBob SquarePants",
+      "Patrick Star",
+      "Squidward Tentacles",
+      "Mr. Krabs",
+      "Sandy Cheeks",
+      "Plankton"
+    ],
+    "aliases": {}
+  },
+  "Overwatch": {
+    "characters": [
+      "Tracer",
+      "Reaper",
+      "Widowmaker",
+      "Soldier 76",
+      "Mercy",
+      "Winston",
+      "D.Va",
+      "Reinhardt",
+      "Genji",
+      "Hanzo"
+    ],
+    "aliases": {}
+  },
+  "The Lone Ranger": {
+    "characters": [
+      "The Lone Ranger",
+      "Tonto"
+    ],
+    "aliases": {}
+  },
+  "Stranger Things": {
+    "characters": [
+      "Eleven",
+      "Mike Wheeler",
+      "Dustin Henderson",
+      "Lucas Sinclair",
+      "Will Byers",
+      "Jim Hopper",
+      "Joyce Byers"
+    ],
+    "aliases": {}
+  },
+  "Wednesday": {
+    "characters": [
+      "Wednesday Addams",
+      "Enid Sinclair",
+      "Morticia Addams",
+      "Thing"
+    ],
+    "aliases": {}
+  }
+}

@@ -1,0 +1,700 @@
+[
+  {
+    "series_id": 900000027,
+    "name": "Airjitzu",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Airjitzu",
+    "set_ids": [
+      "70739-1",
+      "70740-1",
+      "70741-1",
+      "70742-1",
+      "70743-1",
+      "70744-1"
+    ]
+  },
+  {
+    "series_id": 900000028,
+    "name": "Arcade Pod",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Arcade-Pod",
+    "set_ids": [
+      "71714-1",
+      "71715-1",
+      "71716-1"
+    ]
+  },
+  {
+    "series_id": 900000029,
+    "name": "Booster pack",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Booster-pack",
+    "set_ids": [
+      "5000030-1",
+      "853111-1",
+      "9551-1",
+      "9552-1",
+      "9553-1",
+      "9554-1",
+      "9555-1",
+      "9556-1",
+      "9557-1"
+    ]
+  },
+  {
+    "series_id": 900000020,
+    "name": "Core",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Core",
+    "set_ids": [
+      "30593-1",
+      "30649-1",
+      "71757-1",
+      "71759-1",
+      "71760-1",
+      "71761-1",
+      "71762-1",
+      "71763-1",
+      "71765-1",
+      "71766-1",
+      "71767-1",
+      "71776-1",
+      "71780-1",
+      "71781-1",
+      "71782-1",
+      "71783-1",
+      "71784-1",
+      "71785-1",
+      "71786-1",
+      "71787-1",
+      "71788-1",
+      "71800-1"
+    ]
+  },
+  {
+    "series_id": 900000018,
+    "name": "Crystalized",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Crystalized",
+    "set_ids": [
+      "71768-1",
+      "71769-1",
+      "71770-1",
+      "71771-1",
+      "71772-1",
+      "71773-1",
+      "71774-1",
+      "71775-1"
+    ]
+  },
+  {
+    "series_id": 900000008,
+    "name": "Day of the Departed",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Day-of-the-Departed",
+    "set_ids": [
+      "70588-1",
+      "70589-1",
+      "70590-1",
+      "70592-1",
+      "70595-1",
+      "70596-1"
+    ]
+  },
+  {
+    "series_id": 900000037,
+    "name": "Dragon Masters",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragon-Masters",
+    "set_ids": [
+      "70644-1",
+      "70645-1",
+      "70646-1",
+      "70647-1",
+      "70648-1"
+    ]
+  },
+  {
+    "series_id": 900000022,
+    "name": "Dragon Power Spinjitzu",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragon-Power-Spinjitzu",
+    "set_ids": [
+      "71777-1",
+      "71778-1",
+      "71779-1"
+    ]
+  },
+  {
+    "series_id": 900000038,
+    "name": "Dragon Spinjitzu",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragon-Spinjitzu",
+    "set_ids": [
+      "71823-1",
+      "71824-1",
+      "71826-1"
+    ]
+  },
+  {
+    "series_id": 900000031,
+    "name": "Dragons Rising Season 1",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragons-Rising-Season-1",
+    "set_ids": [
+      "30650-1",
+      "30674-1",
+      "71789-1",
+      "71790-1",
+      "71791-1",
+      "71792-1",
+      "71793-1",
+      "71794-1",
+      "71795-1",
+      "71796-1",
+      "71797-1",
+      "71798-1",
+      "71799-1"
+    ]
+  },
+  {
+    "series_id": 900000032,
+    "name": "Dragons Rising Season 2",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragons-Rising-Season-2",
+    "set_ids": [
+      "30675-1",
+      "71804-1",
+      "71805-1",
+      "71806-1",
+      "71807-1",
+      "71808-1",
+      "71809-1",
+      "71810-1",
+      "71811-1",
+      "71812-1",
+      "71813-1",
+      "71814-1",
+      "71815-1",
+      "71816-1",
+      "71817-1",
+      "71818-1",
+      "71819-1",
+      "71820-1",
+      "71821-1",
+      "71822-1"
+    ]
+  },
+  {
+    "series_id": 900000033,
+    "name": "Dragons Rising Season 3",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragons-Rising-Season-3",
+    "set_ids": [
+      "30699-1",
+      "30700-1",
+      "71827-1",
+      "71828-1",
+      "71829-1",
+      "71830-1",
+      "71831-1",
+      "71832-1",
+      "71833-1",
+      "71834-1",
+      "71836-1",
+      "71837-1",
+      "71838-1",
+      "71839-1",
+      "71840-1",
+      "71841-1",
+      "71842-1",
+      "71843-1",
+      "71844-1",
+      "71845-1",
+      "71848-1"
+    ]
+  },
+  {
+    "series_id": 900000034,
+    "name": "Dragons Rising Season 4",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragons-Rising-Season-4",
+    "set_ids": [
+      "71851-1",
+      "71853-1",
+      "71854-1",
+      "71855-1",
+      "71856-1",
+      "71857-1",
+      "71859-1",
+      "71862-1",
+      "71863-1",
+      "71864-1",
+      "71865-1",
+      "71868-1",
+      "71869-1"
+    ]
+  },
+  {
+    "series_id": 900000035,
+    "name": "Dragons Rising Season 5: Dragons'...",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Dragons-Rising-Season-5-Dragons-Fury",
+    "set_ids": [
+      "30748-1",
+      "71876-1",
+      "71877-1",
+      "71879-1",
+      "71880-1",
+      "71881-1",
+      "71882-1",
+      "71883-1"
+    ]
+  },
+  {
+    "series_id": 900000039,
+    "name": "Epic Battle Set",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Epic-Battle-Set",
+    "set_ids": [
+      "71730-1",
+      "71731-1",
+      "71732-1",
+      "71733-1"
+    ]
+  },
+  {
+    "series_id": 900000011,
+    "name": "Hunted",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Hunted",
+    "set_ids": [
+      "30547-1",
+      "70650-1",
+      "70651-1",
+      "70652-1",
+      "70653-1",
+      "70654-1",
+      "70655-1",
+      "70658-1"
+    ]
+  },
+  {
+    "series_id": 900000019,
+    "name": "Legacy",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Legacy",
+    "set_ids": [
+      "30533-1",
+      "30534-1",
+      "30535-1",
+      "30723-1",
+      "70665-1",
+      "70670-1",
+      "70680-1",
+      "71741-1",
+      "71861-1",
+      "71866-1"
+    ]
+  },
+  {
+    "series_id": 900000040,
+    "name": "Legends",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Legends",
+    "set_ids": [
+      "71846-1",
+      "71847-1",
+      "71870-1",
+      "71871-1",
+      "71872-1",
+      "71887-1",
+      "71888-1",
+      "71889-1"
+    ]
+  },
+  {
+    "series_id": 900000012,
+    "name": "March of the Oni",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-March-of-the-Oni",
+    "set_ids": [
+      "853866-1"
+    ]
+  },
+  {
+    "series_id": 900000015,
+    "name": "Master of the Mountain",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Master-of-the-Mountain",
+    "set_ids": [
+      "71717-1",
+      "71718-1",
+      "71719-1",
+      "71720-1",
+      "71721-1",
+      "71722-1"
+    ]
+  },
+  {
+    "series_id": 900000041,
+    "name": "Monster Spinners",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Monster-Spinners",
+    "set_ids": [
+      "71849-1",
+      "71850-1"
+    ]
+  },
+  {
+    "series_id": 900000001,
+    "name": "Pilot Season",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Pilot-Season",
+    "set_ids": [
+      "20020-1",
+      "2254-1",
+      "2258-1",
+      "2259-1",
+      "2260-1",
+      "2263-1",
+      "2504-1",
+      "2505-1",
+      "2506-1",
+      "2507-1",
+      "2508-1",
+      "2509-1",
+      "2516-1",
+      "2518-1",
+      "2519-1",
+      "2520-1",
+      "2521-1",
+      "30080-1",
+      "30081-1",
+      "30082-1",
+      "30083-1",
+      "71701-1",
+      "71753-1",
+      "71858-1"
+    ]
+  },
+  {
+    "series_id": 900000006,
+    "name": "Possession",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Possession",
+    "set_ids": [
+      "30294-1",
+      "30591-1",
+      "5003085-1",
+      "70730-1",
+      "70731-1",
+      "70732-1",
+      "70733-1",
+      "70734-1",
+      "70735-1",
+      "70736-1",
+      "70737-1",
+      "70738-1",
+      "71738-1",
+      "71749-1",
+      "851342-1"
+    ]
+  },
+  {
+    "series_id": 900000014,
+    "name": "Prime Empire",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Prime-Empire",
+    "set_ids": [
+      "30537-1",
+      "71706-1",
+      "71707-1",
+      "71708-1",
+      "71709-1",
+      "71710-1",
+      "71711-1",
+      "71712-1",
+      "71713-1"
+    ]
+  },
+  {
+    "series_id": 900000004,
+    "name": "Rebooted",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Rebooted",
+    "set_ids": [
+      "30536-1",
+      "30592-1",
+      "40374-1",
+      "5002144-1",
+      "70720-1",
+      "70721-1",
+      "70722-1",
+      "70723-1",
+      "70724-1",
+      "70725-1",
+      "70726-1",
+      "70727-1",
+      "70728-1",
+      "71699-1",
+      "71704-1",
+      "71737-1",
+      "71867-1"
+    ]
+  },
+  {
+    "series_id": 900000002,
+    "name": "Rise of the Snakes",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Rise-of-the-Snakes",
+    "set_ids": [
+      "30085-1",
+      "30086-1",
+      "30087-1",
+      "70667-1",
+      "70668-1",
+      "70679-1",
+      "71703-1",
+      "71705-1",
+      "71734-1",
+      "71739-1",
+      "9440-1",
+      "9441-1",
+      "9442-1",
+      "9443-1",
+      "9444-1",
+      "9445-1",
+      "9446-1",
+      "9447-1",
+      "9448-1",
+      "9449-1",
+      "9450-1",
+      "9455-1",
+      "9457-1"
+    ]
+  },
+  {
+    "series_id": 900000042,
+    "name": "Rising Dragon Strike",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Rising-Dragon-Strike",
+    "set_ids": [
+      "71801-1",
+      "71802-1",
+      "71803-1"
+    ]
+  },
+  {
+    "series_id": 900000017,
+    "name": "Seabound",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Seabound",
+    "set_ids": [
+      "71750-1",
+      "71752-1",
+      "71754-1",
+      "71755-1",
+      "71756-1"
+    ]
+  },
+  {
+    "series_id": 900000013,
+    "name": "Secrets of the Forbidden Spinjitzu...",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Secrets-of-the-Forbidden-Spinjitzu",
+    "set_ids": [
+      "40342-1",
+      "70671-1",
+      "70672-1",
+      "70673-1",
+      "70674-1",
+      "70675-1",
+      "70676-1",
+      "70677-1",
+      "70678-1",
+      "71860-1"
+    ]
+  },
+  {
+    "series_id": 900000007,
+    "name": "Skybound",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Skybound",
+    "set_ids": [
+      "30421-1",
+      "30422-1",
+      "30423-1",
+      "5004391-1",
+      "70591-1",
+      "70593-1",
+      "70594-1",
+      "70599-1",
+      "70600-1",
+      "70601-1",
+      "70602-1",
+      "70603-1",
+      "70604-1",
+      "70605-1",
+      "853544-1"
+    ]
+  },
+  {
+    "series_id": 900000010,
+    "name": "Sons of Garmadon",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Sons-of-Garmadon",
+    "set_ids": [
+      "30531-1",
+      "30532-1",
+      "5005230-1",
+      "70630-1",
+      "70638-1",
+      "70639-1",
+      "70640-1",
+      "70641-1",
+      "70642-1",
+      "70643-1",
+      "853758-1",
+      "853759-1"
+    ]
+  },
+  {
+    "series_id": 900000043,
+    "name": "Spinjitzu",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinjitzu",
+    "set_ids": [
+      "70659-1",
+      "70660-1",
+      "70661-1",
+      "70662-1",
+      "70663-1",
+      "70664-1"
+    ]
+  },
+  {
+    "series_id": 900000044,
+    "name": "Spinjitzu Burst",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinjitzu-Burst",
+    "set_ids": [
+      "70685-1",
+      "70686-1",
+      "70687-1"
+    ]
+  },
+  {
+    "series_id": 900000045,
+    "name": "Spinjitzu Masters",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinjitzu-Masters",
+    "set_ids": [
+      "70633-1",
+      "70634-1",
+      "70635-1",
+      "70636-1",
+      "70637-1"
+    ]
+  },
+  {
+    "series_id": 900000046,
+    "name": "Spinjitzu Ninja Training",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinjitzu-Ninja-Training",
+    "set_ids": [
+      "70688-1",
+      "70689-1",
+      "70690-1",
+      "71764-1"
+    ]
+  },
+  {
+    "series_id": 900000047,
+    "name": "Spinjitzu Slam",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinjitzu-Slam",
+    "set_ids": [
+      "70681-1",
+      "70682-1",
+      "70683-1",
+      "70684-1"
+    ]
+  },
+  {
+    "series_id": 900000048,
+    "name": "Spinner Battle",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinner-Battle",
+    "set_ids": [
+      "71873-1",
+      "71875-1"
+    ]
+  },
+  {
+    "series_id": 900000049,
+    "name": "Spinners",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Spinners",
+    "set_ids": [
+      "2111-1",
+      "2112-1",
+      "2113-1",
+      "2114-1",
+      "2115-1",
+      "2116-1",
+      "2170-1",
+      "2171-1",
+      "2172-1",
+      "2173-1",
+      "2174-1",
+      "2175-1",
+      "2255-1",
+      "2256-1",
+      "2257-1",
+      "9456-1",
+      "9558-1",
+      "9561-1",
+      "9562-1",
+      "9563-1",
+      "9564-1",
+      "9566-1",
+      "9567-1",
+      "9569-1",
+      "9570-1"
+    ]
+  },
+  {
+    "series_id": 900000003,
+    "name": "The Final Battle",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-The-Final-Battle",
+    "set_ids": [
+      "70500-1",
+      "70501-1",
+      "70502-1",
+      "70503-1",
+      "70504-1",
+      "70505-1",
+      "70666-1",
+      "70669-1",
+      "71702-1",
+      "71742-1",
+      "850632-1"
+    ]
+  },
+  {
+    "series_id": 900000009,
+    "name": "The Hands of Time",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-The-Hands-of-Time",
+    "set_ids": [
+      "30426-1",
+      "70621-1",
+      "70622-1",
+      "70623-1",
+      "70624-1",
+      "70625-1",
+      "70626-1",
+      "70627-1",
+      "853687-1"
+    ]
+  },
+  {
+    "series_id": 900000016,
+    "name": "The Island",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-The-Island",
+    "set_ids": [
+      "30539-1",
+      "71745-1",
+      "71746-1",
+      "71747-1",
+      "71748-1"
+    ]
+  },
+  {
+    "series_id": 900000005,
+    "name": "Tournament of Elements",
+    "source_url": "https://brickset.com/sets/theme-Ninjago/subtheme-Tournament-of-Elements",
+    "set_ids": [
+      "30291-1",
+      "30292-1",
+      "30293-1",
+      "70745-1",
+      "70746-1",
+      "70747-1",
+      "70748-1",
+      "70749-1",
+      "70750-1",
+      "70752-1",
+      "70753-1",
+      "70754-1",
+      "70755-1",
+      "70756-1",
+      "71700-1",
+      "71735-1",
+      "71736-1",
+      "71740-1"
+    ]
+  }
+]

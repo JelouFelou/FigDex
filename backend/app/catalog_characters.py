@@ -1,14 +1,19 @@
 """Theme-scoped, explicit browsing groups requested by the user on 2026-12-12.
 
 These are local navigation rules over catalog names, not source metadata or a
-complete character ontology. Unknown names remain ungrouped. No source records
+complete character ontology. Unresolved identities remain in Pozostałe. No source records
 or user classifications are rewritten.
 """
 
+import json
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 
-SUPPORTED_THEMES = {"Ninjago", "Star Wars"}
+PROFILES = json.loads(Path(__file__).with_name(
+    "catalog_character_profiles.json").read_text(encoding="utf-8"))
+SUPPORTED_THEMES = set(PROFILES)
 NINJAGO_CHARACTERS = ("Jay", "Kai", "Cole", "Zane", "Lloyd", "Nya", "Arin", "Sora")
 
 
@@ -18,7 +23,7 @@ def normalized_name(name: str) -> str:
     return re.sub(r"[-–—]+", " ", plain.casefold()).strip()
 
 
-def catalog_character(theme: str, name: str) -> str | None:
+def _legacy_character(theme: str, name: str) -> str | None:
     value = normalized_name(name)
     if theme == "Ninjago":
         # These catalog aliases explicitly name the character they depict.
@@ -51,3 +56,40 @@ def catalog_character(theme: str, name: str) -> str | None:
             if re.match(pattern, value):
                 return character
     return None
+
+
+@lru_cache(maxsize=40)
+def aliases_for(theme: str) -> list[tuple[str, str]]:
+    profile = PROFILES.get(theme, {})
+    aliases = {name: name for name in profile.get("characters", [])}
+    for identity, names in profile.get("aliases", {}).items():
+        aliases.update({name: identity for name in names})
+    return sorted(((normalized_name(alias), identity) for alias, identity in aliases.items()),
+                  key=lambda item: -len(item[0]))
+
+
+def catalog_character(theme: str, name: str) -> str | None:
+    if theme not in SUPPORTED_THEMES:
+        return None
+    value = normalized_name(name)
+    if re.search(r"\b(?:fan|lookalike)\b", value):
+        return None
+    if theme == "Star Wars" and "clone" in value:
+        for alias, identity in aliases_for(theme):
+            if identity.startswith(("Captain ", "Commander ")) and re.search(
+                    rf"(?<!\w){re.escape(alias)}(?!\w)", value):
+                return identity
+    for alias, identity in aliases_for(theme):
+        if value == alias:
+            return identity
+        if value.startswith(alias):
+            suffix = value[len(alias):]
+            if suffix.startswith((",", " (", "(", " /", "/")):
+                return identity
+            if re.match(r"^ (?:with|in|wearing|nrg|zx|dx|evo|legacy|armor|armour|"
+                        r"mark|suit|outfit|robe|robes|scabbard)\b", suffix):
+                return identity
+    if theme == "Star Wars" and re.match(
+            r"^clone (?:captain|commander|lieutenant|sergeant) [a-z]+(?:$|[ ,(/])", value):
+        return None
+    return _legacy_character(theme, name)
