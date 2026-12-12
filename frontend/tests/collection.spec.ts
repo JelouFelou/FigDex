@@ -24,7 +24,7 @@ test('real API: manual collection, replica grouping, local search and persistent
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await expect(page.getByText('Tu zaczyna się Twoja kolekcja')).toBeVisible();
+  await expect(page.getByText('Kolekcja jest pusta')).toBeVisible();
   await page.getByRole('button', { name: 'Dodaj figurkę' }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Nazwa').fill('Jay — test lokalny');
@@ -48,8 +48,8 @@ test('real API: manual collection, replica grouping, local search and persistent
   await expect(page.locator('.figure-card')).toContainText('Replika');
   await expect(page.locator('.figure-card')).toContainText('×5');
   await page.locator('.figure-open').click();
-  await expect(page.locator('.collection-detail-drawer .batch-panel')).toHaveCount(2);
-  await page.locator('.collection-detail-drawer .dialog-heading .icon-button').click();
+  await expect(page.locator('.figure-detail-dialog .batch-panel')).toHaveCount(2);
+  await page.locator('.figure-detail-dialog .detail-topline .icon-button').click();
 
   await page.locator('.collection-advanced summary').click();
   await page.getByRole('combobox', { name: 'Motyw kolekcji' }).selectOption('Ninjago');
@@ -66,7 +66,7 @@ test('real API: manual collection, replica grouping, local search and persistent
   await expect(page.getByText('Nie znaleziono figurek')).toBeVisible();
   await page.getByRole('searchbox', { name: 'Filtruj kolekcję' }).fill('jay');
   await expect(page.locator('.figure-card')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Ustawienia' }).click();
+  await page.locator('.library-sidebar').getByRole('button', { name: 'Ustawienia' }).click();
   await page.getByLabel('Język interfejsu').selectOption('en');
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await page.reload();
@@ -93,7 +93,7 @@ test('settings load failure is visible and retry restores the language control',
   await page.route('**/api/v1/settings', route => route.abort());
   await page.goto('/');
   await expect(page.getByRole('alert')).toBeVisible();
-  await page.getByRole('button', { name: /Settings|Ustawienia/ }).click();
+  await page.locator('.library-sidebar').getByRole('button', { name: /Settings|Ustawienia/ }).click();
   await expect(page.getByLabel(/Język interfejsu|Interface language/)).toBeDisabled();
   await page.unroute('**/api/v1/settings');
   await page.getByRole('button', { name: /Try again|Spróbuj ponownie/ }).click();
@@ -122,7 +122,7 @@ test('edit one copy, delete its batch and undo', async ({ page, request }) => {
   details = page.getByRole('dialog');
   await expect(details.locator('.batch-panel')).toHaveCount(2);
   page.once('dialog', confirm => confirm.accept());
-  await details.locator('.batch-panel').filter({ hasText: 'Uszkodzona' }).getByRole('button', { name: 'Usuń' }).click();
+  await details.locator('.batch-panel').filter({ has: page.locator('.batch-heading span', { hasText: 'Uszkodzona' }) }).getByRole('button', { name: 'Usuń' }).click();
   await expect(page.getByRole('button', { name: 'Cofnij' })).toBeVisible();
   await page.getByRole('button', { name: 'Cofnij' }).click();
   await expect(page.locator('.figure-card').filter({ hasText: 'Test partii' })).toContainText('×3');
@@ -159,7 +159,7 @@ test('catalog without a key explains configuration and keeps the collection unch
   expect(after).toEqual(before);
   await page.getByRole('navigation').getByRole('button', { name: 'Katalog' }).click();
   await expect(page.getByRole('search').getByRole('searchbox')).toBeVisible();
-  await page.getByRole('button', { name: 'Ustawienia' }).click();
+  await page.locator('.library-sidebar').getByRole('button', { name: 'Ustawienia' }).click();
   await expect(page.locator('.provider-status').first()).toContainText('Brak klucza');
   await expect(page.locator('.settings-stack').getByText(/FIGDEX_REBRICKABLE_API_KEY/)).toBeVisible();
 });
@@ -188,7 +188,8 @@ test('catalog accepts set numbers and Rebrickable figure links', async ({ page }
   await expect(page.locator('.catalog-card')).toContainText('Synthetic figure');
   await search.getByRole('searchbox').fill('https://rebrickable.com/minifigs/fig-900001/example/');
   await search.getByRole('button').click();
-  await expect(page.locator('.catalog-card')).toContainText('fig-900001');
+  await expect(page.locator('.catalog-card')).toContainText('Synthetic figure');
+  await expect(page).toHaveURL(/fig-900001/);
 });
 
 test('wishlist stays a catalog filter with gallery cards', async ({ page }) => {
@@ -203,7 +204,7 @@ test('wishlist stays a catalog filter with gallery cards', async ({ page }) => {
     'fig-900001': { quantity: 0, wishlist: true },
   } }));
   await page.goto('/?catalog=wishlist');
-  await expect(page.locator('.catalog-mode button').last()).toHaveClass(/active/);
+  await expect(page.locator('.library-sidebar .primary-nav button').last()).toHaveClass(/active/);
   await expect(page.locator('.catalog-context input')).toBeVisible();
   await expect(page.locator('.catalog-card')).toContainText('Bookmark figure');
   await expect(page.locator('.catalog-bookmark')).toHaveAttribute('aria-pressed', 'true');

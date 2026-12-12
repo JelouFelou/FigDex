@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.artwork_registry import artwork_for
+from app.catalog_characters import SUPPORTED_THEMES, catalog_character
 from app.catalog_index import index_path, open_index
 from app.catalog_overrides import path_for, read_overrides
 
@@ -62,6 +63,10 @@ class CatalogTree:
                     "parent_id": override.get("parent_id"),
                 }
         self.frequency = dict(frequencies)
+        self.character_themes = {key: value["name"] for key, value in source_themes.items()
+                                 if value["name"] in SUPPORTED_THEMES}
+        self.explicit_characters = {key for key, value in self.overrides["figures"].items()
+                                    if isinstance(value, dict) and "character" in value}
         self.years: dict[str, set[int]] = defaultdict(set)
         source_by_figure: dict[str, set[int]] = defaultdict(set)
         for fig_num, theme_id, year in memberships:
@@ -253,6 +258,22 @@ class CatalogTree:
             ),
         }
 
+    def character_theme(self, theme_id: int | None) -> str | None:
+        cursor = theme_id
+        while cursor is not None:
+            if cursor in self.character_themes:
+                return self.character_themes[cursor]
+            cursor = self.themes[cursor]["parent_id"]
+        return None
+
+    def character_for(self, theme_id: int | None, fig_num: str) -> str | None:
+        theme = self.character_theme(theme_id)
+        if theme is None:
+            return None
+        if fig_num in self.explicit_characters or fig_num in self.characters:
+            return self.characters.get(fig_num)
+        return catalog_character(theme, self.figures[fig_num]["name"])
+
     def groups(self, theme_id: int | None, original: set[str], replica: set[str]):
         ids = self.figures_in(theme_id) if theme_id is not None else set(self.figures)
         by_year: dict[int, set[str]] = defaultdict(set)
@@ -261,7 +282,7 @@ class CatalogTree:
             year = self.first_year(theme_id, item)
             if year is not None:
                 by_year[year].add(item)
-            character = self.characters.get(item)
+            character = self.character_for(theme_id, item)
             if character:
                 by_character[character].add(item)
         def summarize(group_ids: set[str], name: str, key: str, value):
@@ -274,7 +295,7 @@ class CatalogTree:
         years = [summarize(values, str(year), "year", year)
                  for year, values in sorted(by_year.items())]
         characters = [summarize(values, name, "character", name)
-                      for name, values in sorted(by_character.items())]
+                      for name, values in sorted(by_character.items()) if len(values) > 1]
         return years, characters
 
     def browse(self, theme_id: int | None, *, original: set[str], replica: set[str],
@@ -285,7 +306,7 @@ class CatalogTree:
         if year is not None:
             ids = {item for item in ids if self.first_year(theme_id, item) == year}
         if character is not None:
-            ids = {item for item in ids if self.characters.get(item) == character}
+            ids = {item for item in ids if self.character_for(theme_id, item) == character}
         if filter_by == "owned":
             ids &= original | replica
         elif filter_by == "missing":

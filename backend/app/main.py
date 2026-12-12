@@ -609,6 +609,30 @@ def create_app(
             "character": tree.characters.get(external_id),
         }
 
+    @app.get("/api/v1/catalog/figures/{external_id}/details")
+    def catalog_figure_details(external_id: str):
+        with open_index(settings.data_dir) as db:
+            if db is None:
+                raise HTTPException(503, "catalog_index_missing")
+            figure = db.execute(
+                "SELECT fig_num, name, num_parts FROM figures WHERE fig_num = ?",
+                (external_id,),
+            ).fetchone()
+            if figure is None:
+                raise HTTPException(404, "figure_not_found")
+            sets = db.execute(
+                "SELECT s.set_num, s.name, s.year, fs.quantity "
+                "FROM figure_sets fs JOIN sets s ON s.set_num = fs.set_num "
+                "WHERE fs.fig_num = ? ORDER BY s.year, s.set_num",
+                (external_id,),
+            ).fetchall()
+            return {
+                "external_id": external_id, "name": figure["name"],
+                "num_parts": figure["num_parts"],
+                "first_year": min((row["year"] for row in sets), default=None),
+                "sets": [dict(row) for row in sets],
+            }
+
     @app.put("/api/v1/catalog/folders/{folder_id}/cover")
     async def upload_catalog_cover(folder_id: int, request: Request):
         if folder_id not in load_tree(settings.data_dir).themes:

@@ -64,6 +64,22 @@ def test_real_tree_depth_dedup_years_and_breadcrumbs(client, data_dir):
     assert load_tree(data_dir).themes[1]["auto_cover_ids"]
 
 
+def test_figure_details_use_catalog_set_links_without_changing_collection(client, data_dir):
+    catalog(data_dir)
+    before = client.get("/api/v1/statistics").json()
+    result = client.get("/api/v1/catalog/figures/fig-1/details")
+    assert result.status_code == 200
+    assert result.json() == {
+        "external_id": "fig-1", "name": "Jay", "num_parts": 4, "first_year": 2011,
+        "sets": [
+            {"set_num": "100-1", "name": "Pilots", "year": 2011, "quantity": 1},
+            {"set_num": "101-1", "name": "Snakes", "year": 2012, "quantity": 1},
+        ],
+    }
+    assert client.get("/api/v1/catalog/figures/fig-999/details").status_code == 404
+    assert client.get("/api/v1/statistics").json() == before
+
+
 def test_year_is_scoped_to_theme_and_first_appearance(client, data_dir):
     catalog(data_dir)
     source = data_dir / "source"
@@ -160,7 +176,10 @@ def test_user_reparent_move_figure_and_cycle_guard(client, data_dir):
                            headers=headers, json={"theme_id": 1, "character": "Lloyd"})
     assert changed.status_code == 200
     assert client.get("/api/v1/catalog/tree?folder_id=1").json()["folder"]["total"] == 2
-    assert client.get("/api/v1/catalog/tree?folder_id=1").json()["characters"][0]["name"] == "Lloyd"
+    assert client.get("/api/v1/catalog/tree?folder_id=1").json()["characters"] == []
+    assert client.get("/api/v1/catalog/figures/fig-2/classification").json()[
+        "character"
+    ] == "Lloyd"
     assert client.delete("/api/v1/catalog/folders/2/overrides", headers=headers).status_code == 200
     restored_path = client.get("/api/v1/catalog/tree?folder_id=3").json()["breadcrumbs"]
     assert restored_path[1]["name"] == "Masters"

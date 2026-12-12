@@ -7,16 +7,17 @@ import {
 import { api, ApiError, type Card, type Statistics, type VariantCard, type VariantPage } from './api';
 import { messages, type Language } from './i18n';
 import './styles.css';
+import './library.css';
 import { DetailsDialog } from './DetailsDialog';
 import { CatalogView, type CatalogRequest } from './CatalogView';
 import { SetsView } from './SetsView';
+import { SearchPreview } from './SearchPreview';
+import { LibraryNavigation } from './LibraryNavigation';
+import { CollectionQuickAdd } from './CollectionQuickAdd';
 
 type View = 'collection' | 'catalog' | 'sets' | 'settings';
 type Words = typeof messages.pl;
 
-function FigureMark() {
-  return <div className="figure-mark" aria-hidden="true"><i /><b /><span /><em /></div>;
-}
 
 function AddDialog({ t, figure, onClose, onSaved }: {
   t: Words; figure: Card | null; onClose: () => void; onSaved: () => void;
@@ -79,25 +80,29 @@ const cardSizes: Record<CardSize, { width: number; height: number }> = {
   small: { width: 184, height: 276 }, standard: { width: 220, height: 312 }, large: { width: 275, height: 356 },
 };
 
-function CardGrid({ cards, size, t, onDetails, onFavorite }: { cards: VariantCard[]; size: CardSize; t: Words; onDetails: (card: VariantCard) => void; onFavorite: (card: VariantCard) => void }) {
+function CardGrid({ cards, size, t, onDetails, onFavorite, onChanged }: { cards: VariantCard[]; size: CardSize; t: Words; onDetails: (card: VariantCard) => void; onFavorite: (card: VariantCard) => void; onChanged: () => void }) {
   return <div className={`card-scroller figure-grid size-${size}`} style={{ '--card-width': `${cardSizes[size].width}px` } as CSSProperties}>
-    {cards.map(card => <article className="figure-card" key={card.figure_id}>
+    {cards.map(card => <article className={`figure-card ${card.damaged === card.quantity ? 'all-damaged' : 'owned'}`} key={card.figure_id}>
       <button className="figure-open figure-card-open" onClick={() => onDetails(card)} aria-label={`${t.details}: ${card.name}`}>
-        <div className={`figure-image ${card.origin}`}><span className="quantity">×{card.quantity}</span>
+        <div className={`figure-image ${card.origin}`}><span className="quantity"><Check size={14} /> ×{card.quantity}</span>{card.damaged > 0 && <span className="collection-damage" title={`${t.damaged}: ${card.damaged}`} aria-label={`${t.damaged}: ${card.damaged}`}>⚠</span>}
           {card.image_url ? <img src={card.image_url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; event.currentTarget.nextElementSibling?.removeAttribute('hidden'); }} /> : null}
-          <span hidden={!!card.image_url} className="image-fallback"><FigureMark /><span className="image-label">{t.noImage}</span></span>
+          <span hidden={!!card.image_url} className="image-fallback"><span className="image-label">{t.noImage}</span></span>
         </div>
-        <div className="figure-details"><h3 title={card.name}>{card.name}</h3><p>{card.theme || t.noTheme}</p>
-          <div className="variant-origins">{card.lego > 0 && <span className="lego">{t.lego} ×{card.lego}</span>}{card.replica > 0 && <span className="replica">{t.replica} ×{card.replica}</span>}{card.third_party > 0 && <span className="third_party">{t.third_party} ×{card.third_party}</span>}</div>
+        <div className="figure-details"><h3 title={card.name}>{card.name}</h3>{card.theme && <p>{card.theme}</p>}
+          <div className="variant-origins">{card.lego > 0 && (card.replica > 0 || card.third_party > 0) && <span className="lego">{t.lego} ×{card.lego}</span>}{card.replica > 0 && <span className="replica">{t.replica} ×{card.replica}</span>}{card.third_party > 0 && <span className="third_party">{t.third_party} ×{card.third_party}</span>}</div>
           {card.damaged > 0 && <small>{t.damaged} ×{card.damaged}</small>}
         </div>
       </button>
       <button className={`favorite-button ${card.favorite ? 'selected' : ''}`} onClick={() => onFavorite(card)} aria-label={`${t.favorites}: ${card.name}`} aria-pressed={card.favorite}><Heart size={17} fill={card.favorite ? 'currentColor' : 'none'} /></button>
+      <CollectionQuickAdd card={card} t={t} onChanged={onChanged} />
     </article>)}
   </div>;
 }
 
 function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('figdex-sidebar-collapsed') === '1');
+  const [sidebarAddOpen, setSidebarAddOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [view, setView] = useState<View>(() => new URLSearchParams(location.search).has('catalog') ? 'catalog' : 'collection');
   const [language, setLanguage] = useState<Language>('pl');
   const [stats, setStats] = useState<Statistics | null>(null);
@@ -289,7 +294,7 @@ function App() {
     setCatalogRequest(previous => ({ query: searched, serial: (previous?.serial ?? 0) + 1 }));
     setCatalogWishlist(false);
     setView('catalog');
-    history.pushState({ scrollY: 0 }, '', `?catalog=search&q=${encodeURIComponent(searched)}`);
+    history.pushState({ scrollY: 0 }, '', `?catalog=search&q=${encodeURIComponent(searched)}`); window.dispatchEvent(new Event('figdex:navigate'));
   }
 
   function openCatalog(wishlist = false) {
@@ -298,6 +303,15 @@ function App() {
     setCatalogRequest(null);
     setCatalogSerial(value => value + 1);
     setView('catalog');
+    window.dispatchEvent(new Event('figdex:navigate'));
+  }
+
+  function navigateLibrary(url: string) {
+    history.pushState({ scrollY: 0 }, '', url);
+    setCatalogWishlist(false); setCatalogRequest(null); setCatalogSerial(value => value + 1); setView('catalog');
+    window.dispatchEvent(new Event('figdex:navigate'));
+    window.scrollTo(0, 0);
+    setMobileSidebarOpen(false);
   }
 
   const nav = [
@@ -307,12 +321,16 @@ function App() {
 
   return <>
     <a className="skip-link" href="#content">{t.skip}</a>
-    <div className="workspace"><header className="topbar">
-      <a className="brand" href="#" onClick={event => { event.preventDefault(); history.pushState({}, '', location.pathname); setView('collection'); }}><span>Fig<span>Dex</span></span></a>
-      <nav className="primary-nav" aria-label={t.workspace}>{nav.map(({ key }) => <button key={key} className={view === key ? 'nav-item active' : 'nav-item'} aria-current={view === key ? 'page' : undefined} onClick={() => { if (key === 'catalog') openCatalog(); else { history.pushState({}, '', location.pathname); setView(key); } }}>{t[key]}</button>)}</nav>
+    <aside className={`library-sidebar${sidebarCollapsed ? ' collapsed' : ''}${mobileSidebarOpen ? ' mobile-open' : ''}`} aria-label={t.workspace}>
+      <a className="brand" aria-label="FigDex" href="#" onClick={event => { event.preventDefault(); openCatalog(); }}><span className="brand-wordmark">Fig<span>Dex</span></span><span className="brand-initial" aria-hidden="true">F</span></a>
+      <nav className="primary-nav" aria-label={t.workspace}>{nav.map(({ key, icon: Icon }) => <button key={key} className={view === key && !(key === 'catalog' && catalogWishlist) ? 'nav-item active' : 'nav-item'} aria-current={view === key && !(key === 'catalog' && catalogWishlist) ? 'page' : undefined} title={t[key]} onClick={() => { if (key === 'catalog') openCatalog(); else { history.pushState({}, '', location.pathname); setView(key); window.dispatchEvent(new Event('figdex:navigate')); } }}><Icon size={20} /><span>{t[key]}</span>{key === 'collection' && stats && <small>{stats.copies}</small>}</button>)}<button className={`nav-item${catalogWishlist && view === 'catalog' ? ' active' : ''}`} onClick={() => openCatalog(true)} title={t.wishlist}><Bookmark size={20} /><span>{t.wishlist}</span></button></nav>
+      <LibraryNavigation revision={revision} language={language} onNavigate={navigateLibrary} active={view === 'catalog' && !catalogWishlist} />
+      <div className="library-sidebar-footer">{sidebarAddOpen && <div className="sidebar-add-menu" role="menu"><button role="menuitem" onClick={() => { setSidebarAddOpen(false); openCatalog(); searchInput.current?.focus(); }}><Search size={16} />{language === 'pl' ? 'Znajdź figurkę' : 'Find a figure'}</button><button role="menuitem" onClick={() => { setSidebarAddOpen(false); setDialog({ figure: null }); }}><Plus size={16} />{language === 'pl' ? 'Dodaj ręcznie' : 'Add manually'}</button><button role="menuitem" onClick={() => { setSidebarAddOpen(false); setView('sets'); }}><Box size={16} />{language === 'pl' ? 'Importuj zestawy LEGO' : 'Import LEGO sets'}</button></div>}<button className="nav-item" onClick={() => setSidebarAddOpen(value => !value)} title={t.add}><Plus size={20} /><span>{language === 'pl' ? 'Dodaj / Importuj' : 'Add / Import'}</span></button><button className={`nav-item${view === 'settings' ? ' active' : ''}`} onClick={() => setView('settings')} title={t.settings}><Settings size={20} /><span>{t.settings}</span></button><button className="sidebar-collapse" onClick={() => { if (window.innerWidth <= 760) { setMobileSidebarOpen(value => !value); return; } const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem('figdex-sidebar-collapsed', next ? '1' : '0'); }} aria-label={sidebarCollapsed ? 'Rozwiń panel' : 'Zwiń panel'}>{sidebarCollapsed ? '›' : '‹'}</button></div>
+    </aside>
+    <div className={`workspace library-workspace${sidebarCollapsed ? ' sidebar-is-collapsed' : ''}`}><header className="topbar">
       <form className="global-search" role="search" onSubmit={submitGlobalSearch}>
         <Search size={17} aria-hidden="true" /><input ref={searchInput} type="search" aria-label={t.search} placeholder={t.catalogQuery} value={headerQuery} onChange={event => setHeaderQuery(event.target.value)} maxLength={100} />
-        <kbd>Ctrl K</kbd><button type="submit" aria-label={t.catalogSearch}>{t.catalogSearch}</button>
+        <SearchPreview query={headerQuery} language={language} onOpen={query => { setHeaderQuery(query); setCatalogRequest({ query, serial: Date.now() }); setCatalogWishlist(false); setView('catalog'); history.pushState({}, '', `?catalog=search&q=${encodeURIComponent(query)}`); }} /><kbd>Ctrl K</kbd><button type="submit" aria-label={t.catalogSearch}>{t.catalogSearch}</button>
       </form>
       <div className="topbar-actions"><div className="add-menu-wrap"><button className="topbar-add" aria-expanded={addMenuOpen} aria-haspopup="menu" onClick={() => setAddMenuOpen(value => !value)}><Plus size={17} />{language === 'pl' ? 'Dodaj' : 'Add'}</button>
         {addMenuOpen && <div className="add-menu" role="menu"><button role="menuitem" onClick={() => { setAddMenuOpen(false); setCatalogWishlist(false); setView('catalog'); searchInput.current?.focus(); }}><Search size={16} />{language === 'pl' ? 'Znajdź figurkę' : 'Find a figure'}</button><button role="menuitem" onClick={() => { setAddMenuOpen(false); setDialog({ figure: null }); }}><Plus size={16} />{language === 'pl' ? 'Dodaj ręcznie' : 'Add manually'}</button><button role="menuitem" onClick={() => { setAddMenuOpen(false); setView('sets'); }}><Box size={16} />{language === 'pl' ? 'Importuj zestawy LEGO' : 'Import LEGO sets'}</button></div>}</div>
@@ -327,9 +345,9 @@ function App() {
         {view === 'catalog' && <div className="catalog-mode"><button className={!catalogWishlist ? 'active' : ''} onClick={() => openCatalog()}>{t.catalog}</button><button className={catalogWishlist ? 'active' : ''} onClick={() => openCatalog(true)}><Bookmark size={16} />{t.wishlist}</button></div>}
         <div hidden={view !== 'catalog'}><CatalogView key={catalogRequest?.serial ?? catalogSerial} t={t} request={catalogRequest} wishlistOnly={catalogWishlist} revision={revision} onChanged={() => setRevision(r => r + 1)} /></div>
         {view === 'catalog' ? null : view === 'sets' ? <SetsView language={language} onChanged={() => setRevision(r => r + 1)} onOpenCatalog={number => { setCatalogRequest(previous => ({ query: number, serial: (previous?.serial ?? 0) + 1 })); setCatalogWishlist(false); setView('catalog'); }} /> : view === 'settings' ? <div className="settings-stack"><section className="settings-card"><div className="settings-icon"><Settings size={22} /></div><div><h2>{t.language}</h2><p>{t.languageDescription}</p></div><select aria-label={t.language} value={language} disabled={languageSaving || !settingsReady} onChange={event => void changeLanguage(event.target.value as Language)}><option value="pl">Polski</option><option value="en">English</option></select></section>
-          <section className="settings-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{t.integrations}</h2><p>{t.integrationsText}</p><div className="provider-status"><span>Rebrickable</span><small>{integrations ? integrations.rebrickable.configured ? t.keyConfigured : t.keyMissing : t.pending}</small></div><p>{t.rebrickableSetup}</p><div className="provider-status"><span>BrickLink</span><small>{t.pending}</small></div></div></section>
+          <section className="settings-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{t.integrations}</h2><div className="provider-status"><span>Rebrickable</span><small>{integrations ? integrations.rebrickable.configured ? t.keyConfigured : t.keyMissing : t.pending}</small></div><p>{t.rebrickableSetup}</p><div className="provider-status"><span>BrickLink</span><small>{t.pending}</small></div></div></section>
           <section className="settings-card catalog-sync-card"><div className="settings-icon"><Database size={22} /></div><div><h2>{language === 'pl' ? 'Pełny katalog' : 'Full catalog'}</h2><p>{catalogSync ? `${new Intl.NumberFormat(language).format(catalogSync.figures)} ${language === 'pl' ? 'figurek' : 'figures'} · ${catalogSync.syncing ? (language === 'pl' ? 'Synchronizacja trwa' : 'Sync in progress') : catalogSync.ready ? (language === 'pl' ? 'Gotowy' : 'Ready') : (language === 'pl' ? 'Oczekiwanie na dane' : 'Waiting for data')}` : t.loading}</p>{catalogSync?.last_synced && <small>{language === 'pl' ? 'Ostatnia aktualizacja' : 'Last update'}: {new Date(catalogSync.last_synced).toLocaleString(language)}</small>}{catalogSync?.error && <p className="error" role="alert">{catalogSync.error}</p>}</div><button className="secondary" disabled={catalogSyncQueued || catalogSync?.syncing} onClick={() => void forceCatalogSync()}>{language === 'pl' ? 'Synchronizuj teraz' : 'Sync now'}</button></section>
-          <section className="settings-card"><div className="settings-icon"><Box size={22} /></div><div><h2>{t.sets}</h2><p>{language === 'pl' ? 'Lista zestawów i stan pobierania ich figurek.' : 'Owned sets and figure retrieval status.'}</p></div><button className="secondary" onClick={() => setView('sets')}>{language === 'pl' ? 'Otwórz' : 'Open'}</button></section>
+          <section className="settings-card"><div className="settings-icon"><Box size={22} /></div><div><h2>{t.sets}</h2></div><button className="secondary" onClick={() => setView('sets')}>{language === 'pl' ? 'Otwórz' : 'Open'}</button></section>
         </div> : <section className="collection-section">
           <div className="collection-toolbar"><h2>{language === 'pl' ? 'Twoje figurki' : 'Your figures'}<span>{collection?.total ?? '—'}</span></h2>
             <label className="search-box"><Search size={16} /><input type="search" aria-label={language === 'pl' ? 'Filtruj kolekcję' : 'Filter collection'} placeholder={language === 'pl' ? 'Filtruj kolekcję…' : 'Filter collection…'} value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
@@ -343,17 +361,17 @@ function App() {
             </div></details>
           </div>
           {loading ? <div className="loading" role="status">{t.loading}<div className="loading-line" /></div> : collection && !error && (collection.items.length > 0 ? <>
-            <CardGrid cards={collection.items} size={cardSize} t={t} onDetails={setDetails} onFavorite={card => void toggleFavorite(card)} />
+            <CardGrid cards={collection.items} size={cardSize} t={t} onDetails={setDetails} onFavorite={card => void toggleFavorite(card)} onChanged={() => setRevision(r => r + 1)} />
             {collection.total > collection.page_size && <div className="pagination"><span>{t.page} {page} / {Math.ceil(collection.total / collection.page_size)}</span><button className="secondary" disabled={page === 1} onClick={() => setPage(p => p - 1)}><ChevronLeft size={16} />{t.previous}</button><button className="secondary" disabled={page * collection.page_size >= collection.total} onClick={() => setPage(p => p + 1)}>{t.next}<ChevronRight size={16} /></button></div>}
-          </> : <div className="empty-state"><div className="empty-art"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><FigureMark /><span className="tiny-plus">+</span></div>
-            <span className="eyebrow">FIGDEX</span><h2>{noCollectionMatches ? t.noResults : t.emptyTitle}</h2><p>{noCollectionMatches ? t.noResultsText : t.emptyText}</p>
+          </> : <div className="empty-state">
+            <h2>{noCollectionMatches ? t.noResults : t.emptyTitle}</h2>{noCollectionMatches && <p>{t.noResultsText}</p>}
             {!noCollectionMatches && <button className="secondary" onClick={() => setDialog({ figure: null })}><Plus size={17} />{t.add}</button>}
           </div>)}
         </section>}
       </main>
     </div>
     {dialog && <AddDialog t={t} figure={dialog.figure} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setNotice(true); setRevision(r => r + 1); }} />}
-    {details && <DetailsDialog card={details} t={t} onClose={() => setDetails(null)} onChanged={() => setRevision(r => r + 1)} onDeleted={id => { setUndoId(id); setRevision(r => r + 1); }} />}
+    {details && <DetailsDialog card={details} cards={collection?.items ?? []} onSelect={setDetails} t={t} onClose={() => setDetails(null)} onChanged={() => setRevision(r => r + 1)} onDeleted={id => { setUndoId(id); setRevision(r => r + 1); }} />}
     {undoId && <div className="toast" role="status">{t.deleted}<button className="secondary" onClick={() => { void api(`undo/${undoId}`, { method: 'POST' }).then(() => { setUndoId(null); setRevision(r => r + 1); }).catch(() => { setUndoId(null); setRevision(r => r + 1); }); }}>{t.undo}</button></div>}
     {notice && <div className="toast" role="status"><Check size={18} />{t.saved}</div>}
   </>;
